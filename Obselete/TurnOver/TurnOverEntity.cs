@@ -1,6 +1,4 @@
-﻿using System.Xml.Serialization;
-
-namespace CreatePipe.TurnOver
+﻿namespace CreatePipe.TurnOver
 {
     //[XmlType(TypeName = "TurnOverEntity")]
     //public class TurnOverEntity

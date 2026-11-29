@@ -1,12 +1,4 @@
-﻿using Autodesk.Revit.Attributes;
-using Autodesk.Revit.DB;
-using Autodesk.Revit.DB.Electrical;
-using Autodesk.Revit.DB.Plumbing;
-using Autodesk.Revit.UI;
-using System;
-using System.Collections.Generic;
-
-namespace CreatePipe.TurnOver
+﻿namespace CreatePipe.TurnOver
 {
     //[Transaction(TransactionMode.Manual)]
     //public class MEPCurveTurnOverCmd : IExternalCommand

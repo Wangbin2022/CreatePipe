@@ -5,18 +5,7 @@
 
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
-using Autodesk.Revit.DB.Electrical;
-using Autodesk.Revit.DB.Mechanical;
-using Autodesk.Revit.DB.Plumbing;
 using Autodesk.Revit.UI;
-using Autodesk.Revit.UI.Selection;
-using CreatePipe.filter;
-using CreatePipe.Form;
-using CreatePipe.Utils;
-using Microsoft.Win32;
-using System;
-using System.Collections.Generic;
-using System.Linq;
 
 namespace CreatePipe
 {

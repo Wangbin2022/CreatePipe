@@ -1,29 +1,13 @@
 ﻿using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
-using Autodesk.Revit.DB.Architecture;
-using Autodesk.Revit.DB.Electrical;
-using Autodesk.Revit.DB.Mechanical;
-using Autodesk.Revit.DB.Plumbing;
-using Autodesk.Revit.DB.Structure;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Selection;
 using CreatePipe.filter;
-using CreatePipe.Form;
-using CreatePipe.models;
-using CreatePipe.OfficalSamples;
 using CreatePipe.Utils;
-using Microsoft.VisualBasic.ApplicationServices;
-using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
 using System.Data;
-using System.IO;
 using System.Linq;
-using System.Management;
-using System.Net;
-using System.Text;
-using static CreatePipe.Utils.XYZComparer;
-using static System.Windows.Forms.VisualStyles.VisualStyleElement.Window;
 using Document = Autodesk.Revit.DB.Document;
 
 //service.Update(++index, id.Value.ToString());
@@ -568,7 +552,7 @@ namespace CreatePipe
         /// </summary>
         /// <param name="floor">要分析的楼板</param>
         /// <returns>包含所有轮廓的CurveArray列表</returns>
-        private List<CurveArray> GetFloorLoopsFromGeometry(Floor floor)
+        private List<CurveArray> GetFloorLoopsFromGeometryOld(Floor floor)
         {
             var loops = new List<CurveArray>();
             Options geomOptions = new Options { ComputeReferences = true, IncludeNonVisibleObjects = true, View = floor.Document.ActiveView };
@@ -606,63 +590,7 @@ namespace CreatePipe
             }
             return loops;
         }
-        ///// <summary>
-        ///// 确保两个元素被连接，并且第一个元素切割第二个元素。
-        ///// </summary>
-        private void EnsureJoinOrder(Document doc, Element cutter, Element cuttee)
-        {
-            if (!JoinGeometryUtils.AreElementsJoined(doc, cutter, cuttee))
-            {
-                try
-                {
-                    JoinGeometryUtils.JoinGeometry(doc, cutter, cuttee);
-                }
-                catch (Exception ex)
-                {
-                    // 记录连接失败的日志，对于调试很重要
-                    System.Diagnostics.Debug.WriteLine($"无法连接元素 {cutter.Id} 和 {cuttee.Id}: {ex.Message}");
-                }
-            }
-            else
-            {
-                // 如果已经连接，检查顺序是否正确
-                if (!JoinGeometryUtils.IsCuttingElementInJoin(doc, cutter, cuttee))
-                {
-                    try
-                    {
-                        JoinGeometryUtils.SwitchJoinOrder(doc, cutter, cuttee);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"无法切换元素 {cutter.Id} 和 {cuttee.Id} 的连接顺序: {ex.Message}");
-                    }
-                }
-            }
-        }
-        ///// <summary>
-        ///// 获取与给定元素包围盒相交的元素（梁和楼板）。
-        ///// </summary>
-        private List<Element> GetIntersectingElements(Document doc, Element element, double expansionAmount)
-        {
-            // 使用 get_BoundingBox(null) 获取模型空间的完整3D包围盒
-            BoundingBoxXYZ bbox = element.get_BoundingBox(null);
-            if (bbox == null) return new List<Element>();
-            // 扩大包围盒以确保捕捉到所有接触的元素
-            Outline outline = new Outline(bbox.Min - new XYZ(expansionAmount, expansionAmount, expansionAmount),
-                                          bbox.Max + new XYZ(expansionAmount, expansionAmount, expansionAmount));
-            // 使用 BoundingBoxIntersectsFilter 时，公差应非常小
-            BoundingBoxIntersectsFilter bbFilter = new BoundingBoxIntersectsFilter(outline, 1e-9);
-            // 定义要查找的元素类别
-            var categoryFilters = new List<ElementFilter>
-            {
-                new ElementCategoryFilter(BuiltInCategory.OST_StructuralFraming),
-                new ElementCategoryFilter(BuiltInCategory.OST_Floors)
-            };
-            var logicalOrFilter = new LogicalOrFilter(categoryFilters);
-            var finalFilter = new LogicalAndFilter(bbFilter, logicalOrFilter);
-            return new FilteredElementCollector(doc).WherePasses(finalFilter)
-                .Where(e => e.Id != element.Id).ToList();
-        }
+
         ////1003 
         ///// <summary>
         ///// 查找一个最适合进行射线检测的3D视图。
@@ -752,128 +680,6 @@ namespace CreatePipe
             UIApplication uiApp = commandData.Application;
 
 
-            ////0918 平面显示对象
-            Element elem = null;
-            Level level = null;
-            while (true)
-            {
-                // ---------- 1. 获取元素 ----------
-                elem = null;
-                List<ElementId> elemIds = uiDoc.Selection.GetElementIds().ToList();
-                if (elemIds.Count == 1)
-                {
-                    elem = doc.GetElement(elemIds.First());
-                }
-                else
-                {
-                    if (elemIds.Count > 1)
-                    {
-                        TaskDialog.Show("提示", "已选择多个对象，请重新拾取一个对象。");
-                        uiDoc.Selection.SetElementIds(new List<ElementId>());
-                    }
-                    try
-                    {
-                        Reference ref1 = uiDoc.Selection.PickObject(ObjectType.Element, "选择对象");
-                        elem = doc.GetElement(ref1);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        return Result.Cancelled; // 用户按 Esc，退出
-                    }
-                }
-                // ---------- 2. 校验元素 ----------
-                if (elem == null)
-                {
-                    TaskDialog.Show("提示", "未能获取有效元素，请重新选择。");
-                    uiDoc.Selection.SetElementIds(new List<ElementId>());
-                    // 回到循环开头，重新选择
-                    continue;
-                }
-                // ---------- 3. 校验标高 ----------
-                ElementId levelId = elem.LevelId;
-                if (levelId == null || levelId == ElementId.InvalidElementId)
-                {
-                    TaskDialog.Show("提示", "所选元素没有关联标高，请重新选择。");
-                    uiDoc.Selection.SetElementIds(new List<ElementId>());
-                    // 回到循环开头，重新选择
-                    continue;
-                }
-                level = doc.GetElement(levelId) as Level;
-                if (level == null)
-                {
-                    TaskDialog.Show("提示", "无法获取元素所在标高，请重新选择。");
-                    uiDoc.Selection.SetElementIds(new List<ElementId>());
-                    // 回到循环开头，重新选择
-                    continue;
-                }
-                break;
-            }
-            //找到楼层ID ， 找到第一个该楼层的平面或结构平面，如果没有则新建一个
-            List<ViewPlan> views = new FilteredElementCollector(doc)
-                 .OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
-                 .Where(v => !v.IsTemplate
-                             && (v.ViewType == ViewType.FloorPlan
-                                 || v.ViewType == ViewType.EngineeringPlan)
-                             && v.GenLevel != null
-                             && v.GenLevel.Id == level.Id)
-                 .ToList();
-            ViewPlan targetView;
-            if (views.Count == 0)
-            {
-                // ---------- 4. 没有则新建一个平面视图 ----------
-                // 找到平面视图的 ViewFamilyType
-                ViewFamilyType planType = new FilteredElementCollector(doc)
-                    .OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>()
-                    .FirstOrDefault(vft => vft.ViewFamily == ViewFamily.FloorPlan);
-                if (planType == null)
-                {
-                    TaskDialog.Show("提示", "未找到平面视图类型，无法创建。");
-                    return Result.Failed;
-                }
-                //NewTransaction.Execute(doc,"创建平面视图",() => 
-                //{                 
-                //});
-                using (Transaction t = new Transaction(doc, "创建平面视图"))
-                {
-                    t.Start();
-                    targetView = ViewPlan.Create(doc, planType.Id, level.Id);
-                    // 可给视图起个名字便于识别
-                    targetView.Name = $"构件定位 - {level.Name}";
-                    t.Commit();
-                }
-            }
-            else
-            {
-                // 优先选第一个；如需要可让用户选择，这里取第一个
-                targetView = views.First();
-            }
-            //在平面上找到元素的边界，修改视图边界仅显示该构件boundingbox 二维范围内
-            BoundingBoxXYZ bbox = elem.get_BoundingBox(null);
-            if (bbox == null)
-            {
-                TaskDialog.Show("提示", "无法获取元素包围盒。");
-                return Result.Failed;
-            }
-            NewTransaction.Execute(doc, "裁剪视图到构件", () =>
-            {
-                // 5.1 打开裁剪
-                targetView.CropBoxActive = true;
-                targetView.CropBoxVisible = true;
-                // 5.2 构造裁剪盒：以元素包围盒为基础，Z 方向覆盖标高范围
-                //     平面视图的裁剪盒在 X/Y 上限制范围，Z 通常给一个足够大的范围
-                double padding = 2.0; // 边界外扩（单位：英尺），可按需调整
-                XYZ min = new XYZ(bbox.Min.X - padding, bbox.Min.Y - padding, bbox.Min.Z - padding);
-                XYZ max = new XYZ(bbox.Max.X + padding, bbox.Max.Y + padding, bbox.Max.Z + padding);
-                Transform tBox = Transform.Identity;
-                BoundingBoxXYZ cropBox = new BoundingBoxXYZ { Transform = tBox, Min = min, Max = max };
-                targetView.CropBox = cropBox;
-            });
-            // ---------- 6. 切换到该视图并高亮元素（可选）----------
-            uiDoc.ActiveView = targetView;
-            // 选中该元素，方便用户在视图中看到
-            uiDoc.Selection.SetElementIds(new List<ElementId> { elem.Id });
-
-
             //var ref1 = uiDoc.Selection.PickObject(ObjectType.Element, new FloorSelectionFilter(), "选择楼板");
             //Floor floor = doc.GetElement(ref1) as Floor;
             ////TaskDialog.Show("tt", floor.Id.ToString());
@@ -906,7 +712,7 @@ namespace CreatePipe
             ////    // 1.1 获取观察点
             ////    XYZ observerPoint = uiDoc.Selection.PickPoint("请选择观察点 (眼睛的位置)");
             ////    // 1.2 获取目标面
-            ////Reference faceRef = uiDoc.Selection.PickObject(ObjectType.Face, "请选择标记牌的正面");
+            ////    Reference faceRef = uiDoc.Selection.PickObject(ObjectType.Face, "请选择标记牌的正面");
             ////    Element targetElement = doc.GetElement(faceRef);
             ////    Face targetFace = targetElement.GetGeometryObjectFromReference(faceRef) as Face;
             ////    if (targetFace == null)
@@ -994,145 +800,7 @@ namespace CreatePipe
             ////    message = ex.Message;
             ////    return Result.Failed;
             ////}
-            //////1003 升级二维射线检测方法
-            //try
-            //{
-            //    // 1. 获取用户选择的点作为射线起点
-            //    XYZ origin = uiDoc.Selection.PickPoint("请选择扫描中心点");
-            //    // 2. 定义扫描高度 (例如 200mm)
-            //    double deltaHeightMM = 200.0;
-            //    double heightOffset = UnitUtils.ConvertToInternalUnits(deltaHeightMM, UnitTypeId.Millimeters);
-            //    XYZ scanOrigin = origin + new XYZ(0, 0, heightOffset);
-            //    // 3. 准备结果容器和字符串构建器
-            //    HashSet<ElementId> hitElementIds = new HashSet<ElementId>();
-            //    StringBuilder stringBuilder = new StringBuilder();
-            //    // 4. (性能优化) 在循环外创建 ReferenceIntersector
-            //    View3D view3D = FindBest3DView(doc);
-            //    if (view3D == null)
-            //    {
-            //        message = "项目中找不到可用于检测的3D视图。";
-            //        return Result.Failed;
-            //    }
-            //    ReferenceIntersector intersector = new ReferenceIntersector(view3D);
-            //    intersector.TargetType = FindReferenceTarget.Face;
-            //    intersector.FindReferencesInRevitLinks = true;
-            //    // 5. 在XY平面进行360度检测
-            //    for (int angle = 0; angle < 360; angle++)
-            //    {
-            //        double radians = angle * Math.PI / 180.0;
-            //        XYZ direction = new XYZ(Math.Cos(radians), Math.Sin(radians), 0);
-            //        // 执行射线检测
-            //        ReferenceWithContext refWithContext = intersector.FindNearest(scanOrigin, direction);
-            //        if (refWithContext != null)
-            //        {
-            //            Reference reference = refWithContext.GetReference();
-            //            if (reference != null && reference.ElementId != ElementId.InvalidElementId)
-            //            {
-            //                hitElementIds.Add(reference.ElementId);
-            //            }
-            //        }
-            //    }
-            //    // 6. 处理并显示结果
-            //    if (hitElementIds.Count == 0)
-            //    {
-            //        TaskDialog.Show("扫描结果", "在指定高度和范围内没有检测到任何对象。");
-            //    }
-            //    else
-            //    {
-            //        foreach (var id in hitElementIds)
-            //        {
-            //            Element elem = doc.GetElement(id);
-            //            stringBuilder.AppendLine($"ID: {id.IntegerValue}, 名称: {elem?.Name ?? "N/A"}");
-            //        }
-            //        TaskDialog.Show("扫描结果", $"共检测到 {hitElementIds.Count} 个独立对象:{stringBuilder}");
-            //        // 高亮显示碰撞到的图元
-            //        uiDoc.Selection.SetElementIds(hitElementIds.ToList());
-            //        uiDoc.RefreshActiveView();
-            //    }
-            //    return Result.Succeeded;
-            //}
-            //catch (Autodesk.Revit.Exceptions.OperationCanceledException)
-            //{
-            //    // 用户按 ESC 取消，是正常操作
-            //    return Result.Cancelled;
-            //}
-            //catch (Exception ex)
-            //{
-            //    // 其他意外错误
-            //    message = ex.Message;
-            //    return Result.Failed;
-            //}
-            //////0811 射线360扫射检测碰撞.OK
-            //try
-            //{
-            //    // 获取用户选择的点作为射线起点
-            //    XYZ origin = uiDoc.Selection.PickPoint("请选择射线起点");
-            //    double deltaHeight = 200;
-            //    HashSet<ElementId> hitElementIds = new HashSet<ElementId>();
-            //    StringBuilder stringBuilder = new StringBuilder();
-            //    // 5. 在XY平面进行360度检测（每1度一次）
-            //    for (int angle = 0; angle < 360; angle++)
-            //    {
-            //        // 计算当前角度方向向量（Z=0）
-            //        double radians = angle * Math.PI / 180;
-            //        XYZ direction = new XYZ(Math.Cos(radians), Math.Sin(radians), 0);
-            //        // 执行射线检测
-            //        ElementId hitElementId = RaycastNearest(doc, origin, direction, deltaHeight);
-            //        if (hitElementId != ElementId.InvalidElementId)
-            //        {
-            //            hitElementIds.Add(hitElementId);
-            //        }
-            //    }
-            //    foreach (var item in hitElementIds)
-            //    {
-            //        stringBuilder.AppendLine(item.ToString());
-            //    }
-            //    if (hitElementIds == null) { TaskDialog.Show("结果", "没有检测到碰撞对象"); }
-            //    else
-            //    {
-            //        TaskDialog.Show("结果", $"检测到碰撞对象: {hitElementIds.Count}\n" + $"ID: {stringBuilder.ToString()}");
-            //        // 高亮显示碰撞到的图元
-            //        uiDoc.Selection.SetElementIds(hitElementIds);
-            //    }
-            //    return Result.Succeeded;
-            //}
-            //catch (Exception ex)
-            //{
-            //    TaskDialog.Show("tt", ex.Message.ToString());
-            //    return Result.Failed;
-            //}
-            ////0811 二维射线法手搓尝试，单点单方向碰撞.OK
-            //try
-            //{
-            //    // 获取用户选择的点作为射线起点
-            //    XYZ origin = uiDoc.Selection.PickPoint("请选择射线起点");
-            //    // 定义射线方向（这里使用X轴方向）
-            //    XYZ direction = XYZ.BasisX;
-            //    double deltaHeight = 200;
-            //    // 执行射线检测
-            //    ElementId hitElementId = RaycastNearest(doc, origin, direction, deltaHeight);
-            //    if (hitElementId == ElementId.InvalidElementId)
-            //    {
-            //        TaskDialog.Show("结果", "没有检测到碰撞对象");
-            //    }
-            //    else
-            //    {
-            //        Element hitElement = doc.GetElement(hitElementId);
-            //        TaskDialog.Show("结果", $"检测到碰撞对象: {hitElement.Name}\n" + $"ID: {hitElementId.IntegerValue}");
-            //        // 高亮显示碰撞到的图元
-            //        uiDoc.Selection.SetElementIds(new List<ElementId> { hitElementId });
-            //    }
-            //    return Result.Succeeded;
-            //}
-            //catch (Exception ex)
-            //{
-            //    TaskDialog.Show("tt", ex.Message.ToString());
-            //    return Result.Failed;
-            //}
-            //例程结束
-
-
-
+      
             ////////1003 SplitElementsCommand 变形缝、后浇带打断板、梁 遗留考虑问题较多，板边界，连线方向等等
             ////0704 切割楼板应参考官方示例 暂缓
             ////0425 参照平面切割测试
@@ -1423,65 +1091,338 @@ namespace CreatePipe
             //        return Result.Failed;
             //    }
             //}
-            //////0404 升级柱切板和梁，梁切板。使用 BuiltInCategory 枚举，而不是魔术数字
-            //var structuralColumns = new FilteredElementCollector(doc)
-            //    .OfCategory(BuiltInCategory.OST_StructuralColumns)
-            //    .WhereElementIsNotElementType().ToElements();
-            //var structuralFraming = new FilteredElementCollector(doc)
-            //    .OfCategory(BuiltInCategory.OST_StructuralFraming)
-            //    .WhereElementIsNotElementType().ToElements();
-            //using (Transaction transaction = new Transaction(doc, "自动调整几何连接关系"))
-            //{
-            //    transaction.Start();
-            //    // 1. 柱切割梁和楼板
-            //    foreach (Element column in structuralColumns)
-            //    {
-            //        List<Element> nearbyElements = GetIntersectingElements(doc, column, 0.1); // 稍微扩大搜索范围
-            //        foreach (Element nearbyElem in nearbyElements)
-            //        {
-            //            // 使用类型安全的比较
-            //            var categoryId = nearbyElem.Category.Id.IntegerValue;
-            //            if (categoryId == (int)BuiltInCategory.OST_StructuralFraming || categoryId == (int)BuiltInCategory.OST_Floors)
-            //            {
-            //                EnsureJoinOrder(doc, column, nearbyElem);
-            //            }
-            //        }
-            //    }
-            //    // 2. 梁切割楼板
-            //    foreach (Element beam in structuralFraming)
-            //    {
-            //        List<Element> nearbyElements = GetIntersectingElements(doc, beam, 0.1); // 稍微扩大搜索范围
-            //        foreach (Element nearbyElem in nearbyElements)
-            //        {
-            //            if (nearbyElem.Category.Id.IntegerValue == (int)BuiltInCategory.OST_Floors)
-            //            {
-            //                EnsureJoinOrder(doc, beam, nearbyElem);
-            //            }
-            //        }
-            //    }
-            //    transaction.Commit();
-            //}
 
 
+            //// 1125 楼板切分by参照平面，不考虑平面开洞，多块楼板，曲线轮廓
+            //// 1. 提示用户选择一个楼板
+            try
+            {
+                Reference selectedRef = uiDoc.Selection.PickObject(ObjectType.Element, new FloorSelectionFilter(), "请选择一个不包含多个轮廓的楼板");
+                Floor originalFloor = doc.GetElement(selectedRef) as Floor;
+                if (originalFloor == null)
+                {
+                    TaskDialog.Show("tt", "选择的不是一个有效的楼板。");
+                    return Result.Failed;
+                }
+                // 2. 通过几何体获取楼板的轮廓
+                List<CurveArray> profileLoops = GetFloorLoopsFromGeometry(originalFloor);
+                if (profileLoops == null || profileLoops.Count() != 1)
+                {
+                    TaskDialog.Show("tt", "不支持切分选中楼板，请手动切分。");
+                    return Result.Failed;
+                }
+                // 3. 选取参照平面
+                Reference selectedPlane = uiDoc.Selection.PickObject(ObjectType.Element, new ReferencePlaneSelectionFilter(), "请选择一个垂直于已选择楼板的参照平面");
+                ReferencePlane referencePlane = doc.GetElement(selectedPlane) as ReferencePlane;
+                if (referencePlane == null)
+                {
+                    TaskDialog.Show("提示", "选择的对象不是参照平面。");
+                    return Result.Failed;
+                }
+                //检验实现要求楼板轮廓是单个闭合环，且仅由直线段组成。
+                CurveArray sourceLoop = profileLoops[0];
+                List<XYZ> polygon = new List<XYZ>();
+                foreach (Curve curve in sourceLoop)
+                {
+                    Line edge = curve as Line;
+                    if (edge == null)
+                    {
+                        TaskDialog.Show("提示", "当前实现只支持由直线边组成的楼板轮廓。");
+                        return Result.Failed;
+                    }
+                    XYZ point = edge.GetEndPoint(0);
+                    if (polygon.Count == 0 || !polygon[polygon.Count - 1].IsAlmostEqualTo(point))
+                    {
+                        polygon.Add(point);
+                    }
+                }
+                // 移除重复的闭合终点
+                if (polygon.Count > 1 && polygon[0].IsAlmostEqualTo(polygon[polygon.Count - 1]))
+                {
+                    polygon.RemoveAt(polygon.Count - 1);
+                }
+                if (polygon.Count < 3)
+                {
+                    TaskDialog.Show("提示", "无法识别有效的楼板轮廓。");
+                    return Result.Failed;
+                }
+                // 以楼板轮廓的第一个点和边方向建立楼板平面坐标系
+                XYZ origin = polygon[0];
+                XYZ xAxis = (polygon[1] - polygon[0]).Normalize();
+                XYZ zAxis = XYZ.BasisZ;
+                if (Math.Abs(xAxis.DotProduct(zAxis)) > 1e-6)
+                {
+                    TaskDialog.Show("提示", "当前实现要求楼板轮廓位于水平面内。");
+                    return Result.Failed;
+                }
+                XYZ yAxis = zAxis.CrossProduct(xAxis).Normalize();
+                //检验楼板与参照平面垂直关系
+                Plane refPlane = referencePlane.GetPlane();
+                if (Math.Abs(refPlane.Normal.Normalize().DotProduct(zAxis)) > 1e-6)
+                {
+                    TaskDialog.Show("提示", "所选参照平面不垂直于楼板。");
+                    return Result.Failed;
+                }
+                // 将参照平面的定义线投影到楼板平面
+                XYZ bubble = referencePlane.BubbleEnd;
+                XYZ free = referencePlane.FreeEnd;
+                XYZ projectedBubble = new XYZ(bubble.X, bubble.Y, origin.Z);
+                XYZ projectedFree = new XYZ(free.X, free.Y, origin.Z);
+                XYZ cutDirection = projectedFree - projectedBubble;
+                if (cutDirection.GetLength() < 1e-6)
+                {
+                    TaskDialog.Show("提示", "参照平面的定义线长度无效。");
+                    return Result.Failed;
+                }
+                cutDirection = cutDirection.Normalize();
+                // 计算参照平面线与楼板轮廓的交点。
+                // 用无限延长的线计算，因此参照平面定义线超出或短于楼板范围都可以处理。
+                List<XYZ> intersections = new List<XYZ>();
+                for (int i = 0; i < polygon.Count; i++)
+                {
+                    XYZ a = polygon[i];
+                    XYZ b = polygon[(i + 1) % polygon.Count];
+                    XYZ edge = b - a;
+                    double denominator = cutDirection.CrossProduct(edge).DotProduct(zAxis);
+                    if (Math.Abs(denominator) < 1e-9) continue;
+                    // 平行或共线边，跳过
+                    XYZ delta = a - projectedBubble;
+                    double t = delta.CrossProduct(edge).DotProduct(zAxis) / denominator;
+                    double u = delta.CrossProduct(cutDirection).DotProduct(zAxis) / denominator;
+                    if (u >= -1e-9 && u <= 1.0 + 1e-9)
+                    {
+                        XYZ intersection = projectedBubble + cutDirection * t;
+
+                        if (!intersections.Any(p => p.DistanceTo(intersection) < 1e-6))
+                            intersections.Add(intersection);
+                    }
+                }
+                if (intersections.Count != 2)
+                {
+                    TaskDialog.Show("提示", $"切分线与楼板轮廓有 {intersections.Count} 个有效交点；" + "需要恰好两个交点才能切分。");
+                    return Result.Failed;
+                }
+                //// 依照切分线将楼板多边形裁成两侧区域
+                //List<XYZ> firstSide = ClipPolygonByLine(polygon, intersections[0], cutDirection, true, origin, xAxis, yAxis);
+                //List<XYZ> secondSide = ClipPolygonByLine(polygon, intersections[0], cutDirection, false, origin, xAxis, yAxis);
+                List<XYZ> firstSide = ClipPolygonByLine(polygon, intersections[0], cutDirection, true);
+                List<XYZ> secondSide = ClipPolygonByLine(polygon, intersections[0], cutDirection, false);
+                if (firstSide.Count < 3 || secondSide.Count < 3)
+                {
+                    TaskDialog.Show("提示", "切分后有一侧未形成有效楼板区域。");
+                    return Result.Failed;
+                }
+                CurveArray firstLoop = CreateCurveArray(firstSide);
+                CurveArray secondLoop = CreateCurveArray(secondSide);
+                // 4. 拆分楼板
+                using (TransactionGroup tg = new TransactionGroup(doc, "拆分楼板"))
+                {
+                    tg.Start();
+
+                    FloorType floorType = doc.GetElement(originalFloor.GetTypeId()) as FloorType;
+                    Level level = doc.GetElement(originalFloor.LevelId) as Level;
+                    bool isStructural = originalFloor.get_Parameter(BuiltInParameter.FLOOR_PARAM_IS_STRUCTURAL)?.AsInteger() == 1;
+
+                    foreach (CurveArray curveLoop in profileLoops)
+                    {
+                        using (Transaction tx = new Transaction(doc, "创建单个楼板"))
+                        {
+                            tx.Start();
+                            doc.Create.NewFloor(firstLoop, floorType, level, isStructural);
+                            doc.Create.NewFloor(secondLoop, floorType, level, isStructural);
+                            tx.Commit();
+                        }
+                    }
+                    using (Transaction tx = new Transaction(doc, "删除原始楼板"))
+                    {
+                        tx.Start();
+                        doc.Delete(originalFloor.Id);
+                        tx.Commit();
+                    }
+                    tg.Assimilate();
+                    TaskDialog.Show("成功", $"已成功将原始楼板拆分为独立的楼板。");
+                    return Result.Succeeded;
+                }
+            }
+            catch (Autodesk.Revit.Exceptions.OperationCanceledException)
+            {
+                return Result.Cancelled;
+            }
+            catch (System.Exception ex)
+            {
+                TaskDialog.Show("tt", "在拆分楼板时发生错误: " + ex.Message);
+                return Result.Failed;
+            }
             return Result.Succeeded;
         }
-        //private int _maximum;
-        //public int Maximum { get => _maximum; set => SetProperty(ref _maximum, value); }
-        //Action<string> onSelected = selectedName => { TaskDialog.Show("tt", selectedName); }; 是一个没有闭包的回调。如果在这个 Lambda 中引用了外部变量（如 doc、selectedIds、计数器等），就产生了带闭包的回调。
-        //0323 进度条调用模板，无需单独声明ProgressBar
-        //    TransactionWithProgressBarHelper.Execute(doc, "提取构件信息", (service) =>
-        //    {
-        //        service.UpdateMax(sortedIds.Count());
-        //        int index = 0;
-        //        foreach (var id in sortedIds)
-        //        {
-        //            service.Update(++index, id.Value.ToString());
-        //        }
-        //    });
-        //    
+        //private static List<XYZ> ClipPolygonByLine(IList<XYZ> polygon, XYZ linePoint, XYZ lineDirection, bool keepPositive, XYZ origin, XYZ xAxis, XYZ yAxis)
+        private static List<XYZ> ClipPolygonByLine(IList<XYZ> polygon, XYZ linePoint, XYZ lineDirection, bool keepPositive)
+        {
+            var result = new List<XYZ>();
+            Func<XYZ, double> signedDistance = point =>
+            {
+                XYZ offset = point - linePoint;
+                double side = lineDirection.CrossProduct(offset).DotProduct(XYZ.BasisZ);
+                return keepPositive ? side : -side;
+            };
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                XYZ current = polygon[i];
+                XYZ next = polygon[(i + 1) % polygon.Count];
+                double currentSide = signedDistance(current);
+                double nextSide = signedDistance(next);
+                bool currentInside = currentSide >= -1e-9;
+                bool nextInside = nextSide >= -1e-9;
+                if (currentInside) AddDistinctPoint(result, current);
+                if (currentInside != nextInside)
+                {
+                    double t = currentSide / (currentSide - nextSide);
+                    AddDistinctPoint(result, current + (next - current) * t);
+                }
+            }
+            return result;
+        }
+        private static void AddDistinctPoint(List<XYZ> points, XYZ point)
+        {
+            if (points.Count == 0 || points[points.Count - 1].DistanceTo(point) > 1e-6)
+                points.Add(point);
+        }
+        private static CurveArray CreateCurveArray(IList<XYZ> points)
+        {
+            var result = new CurveArray();
+            for (int i = 0; i < points.Count; i++)
+            {
+                XYZ start = points[i];
+                XYZ end = points[(i + 1) % points.Count];
+                if (start.DistanceTo(end) > 1e-6)
+                    result.Append(Line.CreateBound(start, end));
+            }
+            return result;
+        }
+        //从楼板的草图提取轮廓,方法初测可行但无法记录已有的周围点线编辑记录，重建的会是平板，所以改回以底面为准切分
+        private List<CurveArray> GetFloorLoopsFromSketch(Floor floor)
+        {
+            if (floor == null) return null;
+            ElementClassFilter sketchFilter = new ElementClassFilter(typeof(Sketch));
+            IList<ElementId> dependentIds = floor.GetDependentElements(sketchFilter);
+            Sketch floorSketch = null;
+            foreach (ElementId id in dependentIds)
+            {
+                Element elem = floor.Document.GetElement(id);
+                if (elem is Sketch sketch)
+                {
+                    floorSketch = sketch;
+                    break;
+                }
+            }
+            if (floorSketch == null) return null;
+            var loops = new List<CurveArray>();
+            foreach (CurveArray profileLoop in floorSketch.Profile)
+            {
+                var curveArray = new CurveArray();
+                foreach (Curve curve in profileLoop)
+                    curveArray.Append(curve);
+                loops.Add(curveArray);
+            }
+            return loops;
+        }
+        //从楼板的实体几何体中提取其底面的所有轮廓环路
+        private List<CurveArray> GetFloorLoopsFromGeometry(Floor floor)
+        {
+            var loops = new List<CurveArray>();
+            Options geomOptions = new Options { ComputeReferences = true, IncludeNonVisibleObjects = true, View = floor.Document.ActiveView };
+            GeometryElement geoElem = floor.get_Geometry(geomOptions);
+            if (geoElem == null) return null;
+            Solid solid = geoElem.OfType<Solid>().FirstOrDefault(s => s.Volume > 0);
+            if (solid == null) return null;
+            PlanarFace bottomFace = null;
+            foreach (Autodesk.Revit.DB.Face face in solid.Faces)
+            {
+                PlanarFace pFace = face as PlanarFace;
+                if (pFace != null && pFace.FaceNormal.IsAlmostEqualTo(XYZ.BasisZ.Negate()))
+                {
+                    bottomFace = pFace;
+                    break;
+                }
+            }
+            if (bottomFace == null) return null;
+            // *** 这是修正的核心部分 ***
+            // bottomFace.EdgeLoops 返回 IList<EdgeArray>
+            var edgeLoopList = bottomFace.EdgeLoops;
+            // 遍历每个 EdgeArray (每个代表一个闭合环路)
+            foreach (EdgeArray edgeArray in edgeLoopList)
+            {
+                // 为每个环路创建一个新的 CurveArray 来存放曲线
+                CurveArray curveArray = new CurveArray();
+                // 遍历环路中的每一条边 (Edge)
+                foreach (Edge edge in edgeArray)
+                {
+                    // 从边中提取几何曲线 (Curve) 并添加到 CurveArray 中
+                    curveArray.Append(edge.AsCurve());
+                }
+                // 将转换好的 CurveArray 添加到结果列表中
+                loops.Add(curveArray);
+            }
+            return loops;
+        }
         //////1014 测试沟体替换
         //CircleGaugePlaceView circleGaugePlaceView = new CircleGaugePlaceView(uiApp);
         //circleGaugePlaceView.Show();
     }
-
+    //////1029 管道属性批量填写,系统族批量可参考.OK
+    //using (Transaction tx = new Transaction(doc, "管道属性批写入"))
+    //{
+    //    tx.Start();
+    //    try
+    //    {
+    //        List<Pipe> allPipesInModel = new FilteredElementCollector(doc).OfClass(typeof(Pipe)).Cast<Pipe>().ToList();
+    //        foreach (var pipe in allPipesInModel)
+    //        {
+    //            //TaskDialog.Show("tt", ((item.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM).AsDouble()) * 304.8).ToString());
+    //            double diameter = pipe.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM).AsDouble() * 304.8;
+    //            double length = pipe.get_Parameter(BuiltInParameter.CURVE_ELEM_LENGTH).AsDouble() * 304.8;
+    //            // 参数配置字典
+    //            var parameterConfigs = new Dictionary<string, string>
+    //            {
+    //                { "尺寸规格", $"DN{(int)diameter}" },
+    //                { "直径", $"DN{(int)diameter}" },
+    //                { "材质1", "钢管" },
+    //                { "压力等级", "1.6MPa" },
+    //                { "长度", $"{(int)length}mm" },
+    //                { "系统类型", "喷淋" },
+    //                { "坡度", "0" },
+    //                { "保温材料", "柔性泡沫橡塑管壳" },
+    //                { "保温厚度", "55mm" }
+    //            };
+    //            foreach (var config in parameterConfigs)
+    //            {
+    //                Parameter param = pipe.LookupParameter(config.Key);
+    //                param?.Set(config.Value);
+    //            }
+    //            //简化前代码
+    //            //Parameter parameter1 = item.LookupParameter("尺寸规格");
+    //            //if (parameter1 != null)
+    //            //{
+    //            //    parameter1.Set($"DN{(int)((item.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM).AsDouble()) * 304.8)}");
+    //            //}
+    //            //Parameter parameter2 = item.LookupParameter("直径");
+    //            //if (parameter2 != null)
+    //            //{
+    //            //    parameter2.Set($"DN{(int)((item.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM).AsDouble()) * 304.8)}");
+    //            //}
+    //        }
+    //        //////属性测试
+    //        ////Pipe item = doc.GetElement(uiDoc.Selection.PickObject(Autodesk.Revit.UI.Selection.ObjectType.Element, new filterPipe()).ElementId) as Pipe;
+    //        ////TaskDialog.Show("tt", ((item.get_Parameter(BuiltInParameter.RBS_PIPE_DIAMETER_PARAM).AsDouble()) * 304.8).ToString());
+    //        ////TaskDialog.Show("tt", ((item.get_Parameter(BuiltInParameter.CURVE_ELEM_LENGTH).AsDouble()) * 304.8).ToString("F0"));
+    //        ////TaskDialog.Show("tt", ((int)((item.get_Parameter(BuiltInParameter.CURVE_ELEM_LENGTH).AsDouble()) * 304.8)).ToString());
+    //        //TaskDialog.Show("tt", item.get_Parameter(BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM).AsValueString());
+    //    }
+    //    catch (Exception)
+    //    {
+    //        throw;
+    //    }
+    //    tx.Commit();
+    //}
+    ////例程结束
 }

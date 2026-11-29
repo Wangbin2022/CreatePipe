@@ -115,7 +115,7 @@
     <Compile Include="Obselete\ConnectorService.cs" />
     <Compile Include="Form\UserControls\DrawerButton.cs" />
     <Compile Include="Obselete\ErrorHandling.cs" />
-    <Compile Include="ExportParameters.cs" />
+    <Compile Include="Obselete\ExportParameters.cs" />
     <Compile Include="filter\AirTerminalSelectionFilter.cs" />
     <Compile Include="filter\CadSelectionFilter.cs" />
     <Compile Include="filter\DuctTerminalFilter.cs" />
@@ -273,7 +273,7 @@
     <Compile Include="Form\XrefVisibilityView.xaml.cs">
       <DependentUpon>XrefVisibilityView.xaml</DependentUpon>
     </Compile>
-    <Compile Include="ImportParameters.cs" />
+    <Compile Include="Obselete\ImportParameters.cs" />
     <Compile Include="Form\ManualCropZaxisView.xaml.cs">
       <DependentUpon>ManualCropZaxisView.xaml</DependentUpon>
     </Compile>
@@ -603,8 +603,8 @@
       <DependentUpon>ToastWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="Obselete\RoomRoofBoundaryChecker.cs" />
-    <Compile Include="SplitColumnByLevel.cs" />
-    <Compile Include="SplitMEPCurveByLevel.cs" />
+    <Compile Include="Obselete\SplitColumnByLevel.cs" />
+    <Compile Include="Obselete\SplitMEPCurveByLevel.cs" />
     <Compile Include="cmd\RevitContext.cs" />
     <Compile Include="cmd\RevitTask.cs" />
     <Compile Include="Obselete\DrawAdaptiveCircle.cs" />
@@ -708,7 +708,7 @@
     <Compile Include="Obselete\CountParkingLot\NumberByPickWPF.xaml.cs">
       <DependentUpon>NumberByPickWPF.xaml</DependentUpon>
     </Compile>
-    <Compile Include="FamilyParameterAssigner.cs" />
+    <Compile Include="Obselete\FamilyParameterAssigner.cs" />
     <Compile Include="filter\ParkingLotFilter.cs" />
     <Compile Include="Form\ModifyViewDisplayForm.xaml.cs">
       <DependentUpon>ModifyViewDisplayForm.xaml</DependentUpon>
@@ -856,9 +856,9 @@
     <Compile Include="Obselete\Test5_0101.cs" />
     <Compile Include="Obselete\Test6_0213.cs" />
     <Compile Include="Obselete\Test09_0617.cs" />
-    <Compile Include="SplitWallByLevel.cs" />
+    <Compile Include="Obselete\SplitWallByLevel.cs" />
     <Compile Include="Test10_0818.cs" />
-    <Compile Include="Test11_0118.cs" />
+    <Compile Include="Obselete\Test11_0118.cs" />
     <Compile Include="Test12_0704.cs" />
     <Compile Include="TestWindow.xaml.cs">
       <DependentUpon>TestWindow.xaml</DependentUpon>

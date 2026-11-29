@@ -3,15 +3,9 @@ using Autodesk.Revit.DB.Electrical;
 using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Plumbing;
 using Autodesk.Revit.UI;
-using Autodesk.Revit.UI.Selection;
-using CreatePipe.filter;
-using Microsoft.VisualBasic.Logging;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Windows.Controls;
-using static CreatePipe.Utils.XYZComparer;
 using Line = Autodesk.Revit.DB.Line;
 
 namespace CreatePipe.Utils
