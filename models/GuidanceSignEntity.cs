@@ -91,6 +91,10 @@ namespace CreatePipe.models
                 Entity.LookupParameter("文字转换 第二行")?.AsString() ?? "",
                 Entity.LookupParameter("文字转换 第三行")?.AsString() ?? ""
             };
+                FrontSignFirst = front[0];
+                FrontSignSecond = front[1];
+                FrontSignThird = front[2];
+
                 string frontLine = string.Join("；", front.Where(s => !string.IsNullOrEmpty(s)));
 
                 var backParam = Entity.LookupParameter("文字转换 背面")?.AsString();
@@ -104,6 +108,9 @@ namespace CreatePipe.models
                     Entity.LookupParameter("文字转换 第二行背面")?.AsString() ?? "",
                     Entity.LookupParameter("文字转换 第三行背面")?.AsString() ?? ""
                 };
+                    BackSignFirst = back[0];
+                    BackSignSecond = back[1];
+                    BackSignThird = back[2];
                     backLine = string.Join("；", back.Where(s => !string.IsNullOrEmpty(s)));
                 }
                 entityContent = hasBackSide ? $"{frontLine} |背面：{backLine}" : frontLine;
@@ -130,6 +137,13 @@ namespace CreatePipe.models
                 OnPropertyChanged(nameof(EntityLength));
             }
         }
+        public string FrontSignFirst { get; private set; } = "";
+        public string FrontSignSecond { get; private set; } = "";
+        public string FrontSignThird { get; private set; } = "";
+
+        public string BackSignFirst { get; private set; } = "";
+        public string BackSignSecond { get; private set; } = "";
+        public string BackSignThird { get; private set; } = "";
     }
     //public class GuidanceSignEntity : ObserverableObject
     //{

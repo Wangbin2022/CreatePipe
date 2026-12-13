@@ -6,7 +6,7 @@
         xmlns:local="clr-namespace:CreatePipe.Form"
         mc:Ignorable="d"
         Title="GuidanaceSignPlaceView" 
-        Height="700" Width="240" ResizeMode="NoResize" Topmost="True"
+        Height="540" Width="240" ResizeMode="NoResize" Topmost="True"
         xmlns:sys="clr-namespace:System;assembly=mscorlib"
         xmlns:vr="clr-namespace:CreatePipe.Form.ValidationRule">
     <Window.Resources>
@@ -97,13 +97,13 @@
         <Style x:Key="ScaleToggleButtonStyle"
       TargetType="ToggleButton"
       BasedOn="{StaticResource {x:Type ToggleButton}}">
-             <!--默认外观--> 
+            <!--默认外观-->
             <Setter Property="Background" Value="White"/>
             <Setter Property="Foreground" Value="Gray"/>
             <Setter Property="BorderBrush" Value="#FFCCCCCC"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="4"/>
-             <!--选中外观--> 
+            <!--选中外观-->
             <Style.Triggers>
                 <Trigger Property="IsChecked" Value="True">
                     <Setter Property="Foreground" Value="Black"/>
@@ -153,15 +153,24 @@
                     <Button Content="输入规则" Margin="5,0,0,0"
                             Style="{StaticResource TransparentHoverButtonStyle}"
                             Command="{Binding InputRuleCommand}"/>
-                    <Button Grid.Row="1" Margin="5,0,0,0"
-                            Content="牌面识别" 
+                    <Button Grid.Row="1" Margin="5,0,0,0"                          
                             Command="{Binding SplitContentCommand}"
                             CommandParameter="{Binding ContentText}"
-                            IsEnabled="{Binding isContentValidate}"/>
+                            IsEnabled="{Binding isContentValidate}">
+                        <TextBlock Text="牌面内容识别检验" 
+                          TextWrapping="Wrap" TextAlignment="Center"/>
+                    </Button>
                 </Grid>
                 <!--<Button Width="60" Content="内容检测" Margin="5,0"/>-->
             </StackPanel>
-            <StackPanel Style="{StaticResource RowPanel}">
+            <!--<StackPanel>
+                <Button Margin="5"           
+                        Content="🔍 检验正背面标识内容"
+                        Command="{Binding CheckSignContentCommand}"
+                        IsEnabled="{Binding isContentValidate}"
+                        Height="22"  HorizontalAlignment="Stretch"/>
+            </StackPanel>-->
+            <!--<StackPanel Style="{StaticResource RowPanel}">
                 <TextBlock Text="首行标识内容" Style="{StaticResource LabelStyle}"/>
                 <TextBox Text="{Binding FrontSignFirst}" Style="{StaticResource ValueStyle}"/>
             </StackPanel>
@@ -184,7 +193,7 @@
             <StackPanel Style="{StaticResource RowPanel}">
                 <TextBlock Text="第三行背面内容" Style="{StaticResource LabelStyle}"/>
                 <TextBox Text="{Binding BackSignThird}" Style="{StaticResource ValueStyle}"/>
-            </StackPanel>
+            </StackPanel>-->
             <StackPanel Orientation="Horizontal" Height="30" Margin="5,0">
                 <TextBlock Width="88" Text="牌面长度"  VerticalAlignment="Center"/>
                 <local:RangeComboBox x:Name="SignLength" Width="115" VerticalAlignment="Center"
@@ -200,7 +209,7 @@
             <StackPanel Orientation="Horizontal" Height="30" Margin="5,0">
                 <TextBlock Width="88" Text="牌面布置角度"  VerticalAlignment="Center"/>
                 <local:RangeComboBox x:Name="SignAngle" Width="115" VerticalAlignment="Center"
-                               Minimum="0" Maximum="360"  Step="45"
+                               Minimum="0" Maximum="320"  Step="45"
                                SelectedValue="{Binding SignAngle, Mode=TwoWay}" />
             </StackPanel>
             <TextBlock Text="{Binding previewCode}"

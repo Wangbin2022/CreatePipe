@@ -253,138 +253,166 @@ namespace CreatePipe.Form
                 }
             });
         }
-        public ICommand EditContentCommand => new RelayCommand<GuidanceSignEntity>(EditContent);
-        private void EditContent(GuidanceSignEntity entity)
+        public ICommand CheckSignContentCommand => new RelayCommand<GuidanceSignEntity>(ExecuteCheckSignContent);
+        private void ExecuteCheckSignContent(GuidanceSignEntity obj)
         {
-            if (entity == null) return;
-
-            UniversalNewString subView = new UniversalNewString("请按规则修改标牌文字，保存更新", entity.EntityContent);
-            if (subView.ShowDialog() != true || !(subView.DataContext is NewStringViewModel vm) || string.IsNullOrWhiteSpace(vm.NewName))
+            string content = obj.EntityContent;
+            // ------------------ 第一次弹窗：正面内容 ------------------
+            TaskDialog frontDialog = new TaskDialog("标识信息校验 - 正面")
             {
-                return;
-            }
-
-            string newEditContent = vm.NewName;
-            if (newEditContent == entity.EntityContent) return;
-
-            // Parse content in UI thread
-            string frontContent = null;
-            string backContent = null;
-            if (newEditContent.Contains("|"))
+                MainInstruction = "【正面】标牌文字内容如下：",
+                MainContent = $"第一行：{(string.IsNullOrEmpty(obj.FrontSignFirst) ? "（空）" : obj.FrontSignFirst)}\n" +
+                              $"第二行：{(string.IsNullOrEmpty(obj.FrontSignSecond) ? "（空）" : obj.FrontSignSecond)}\n" +
+                              $"第三行：{(string.IsNullOrEmpty(obj.FrontSignThird) ? "（空）" : obj.FrontSignThird)}",
+                CommonButtons = TaskDialogCommonButtons.Ok
+            };
+            frontDialog.Show();
+            if (obj.IsDouble && (obj.BackSignFirst != null || obj.BackSignSecond != null || obj.BackSignThird != null))
             {
-                string[] parts = newEditContent.Split(new[] { '|' }, 2, StringSplitOptions.None);
-                frontContent = parts[0].Trim();
-                backContent = parts.Length > 1 ? parts[1].Trim() : string.Empty;
-            }
-            else
-            {
-                frontContent = newEditContent;
-            }
-
-            string[] frontParts = frontContent.Split(new[] { ';', '；' }, StringSplitOptions.RemoveEmptyEntries);
-            int frontCount = Math.Min(frontParts.Length, 3);
-            FrontSignFirst = (frontCount > 0) ? RemovePrefix(frontParts[0].Trim()) : "-";
-            FrontSignSecond = (frontCount > 1) ? frontParts[1].Trim() : "-";
-            FrontSignThird = (frontCount > 2) ? frontParts[2].Trim() : "-";
-
-            int backCount = 0;
-            if (!string.IsNullOrEmpty(backContent))
-            {
-                string[] backParts = backContent.Split(new[] { ';', '；' }, StringSplitOptions.RemoveEmptyEntries);
-                backCount = Math.Min(backParts.Length, 3);
-                BackSignFirst = (backCount > 0) ? RemovePrefix(backParts[0].Trim()) : "-";
-                BackSignSecond = (backCount > 1) ? backParts[1].Trim() : "-";
-                BackSignThird = (backCount > 2) ? backParts[2].Trim() : "-";
-            }
-            else
-            {
-                BackSignFirst = "-";
-                BackSignSecond = "-";
-                BackSignThird = "-";
-            }
-            SignRows = Math.Max(frontCount, backCount);
-
-            ExternalHandler.Run(app =>
-            {
-                try
+                // ------------------ 第二次弹窗：背面内容 ------------------
+                TaskDialog backDialog = new TaskDialog("标识信息校验 - 背面")
                 {
-                    NewTransaction.Execute(Document, "修改标识文字", () =>
-                    {
-                        SetSignParameters(entity.Entity, entity.IsDouble);
-                        // Also update the direct "标识内容" parameter if it exists
-                        entity.Entity.LookupParameter("标识内容")?.Set(newEditContent);
-                    });
-
-                    System.Windows.Application.Current.Dispatcher.Invoke(() =>
-                    {
-                        entity.EntityContent = newEditContent; // Update UI bound property
-                    });
-                }
-                catch (Exception ex)
-                {
-                    System.Windows.Application.Current.Dispatcher.Invoke(() =>
-                    {
-                        TaskDialog.Show("错误", $"修改标识文字失败: {ex.Message}");
-                        // Revert UI to model state if transaction fails
-                        QueryElement(null);
-                    });
-                }
-            });
-        }
-        private void SetSignParameters(FamilyInstance instance, bool isDouble)
-        {
-            // Using a dictionary to map parameter names for cleaner access
-            Dictionary<int, string> frontTextParams = new Dictionary<int, string>
-        {
-            {1, "文字转换"}, {2, "文字转换 第二行"}, {3, "文字转换 第三行"}
-        };
-            Dictionary<int, string> backTextParams = new Dictionary<int, string>
-        {
-            {1, "文字转换 背面"}, {2, "文字转换 第二行背面"}, {3, "文字转换 第三行背面"}
-        };
-            Dictionary<int, string> countParams = new Dictionary<int, string>
-        {
-            {1, "推荐数量 1块"}, {2, "推荐数量 2块"}, {3, "推荐数量 3块"}
-        };
-
-            // Reset all count parameters to 0 first
-            foreach (var paramName in countParams.Values)
-            {
-                instance.LookupParameter(paramName)?.Set(0);
-            }
-
-            // Set counts based on SignRows
-            for (int i = 1; i <= SignRows; i++)
-            {
-                instance.LookupParameter(countParams[i])?.Set(1);
-            }
-
-            // Set text parameters
-            instance.LookupParameter(frontTextParams[1])?.Set(FrontSignFirst);
-            if (isDouble) instance.LookupParameter(backTextParams[1])?.Set(BackSignFirst);
-
-            if (SignRows >= 2)
-            {
-                instance.LookupParameter(frontTextParams[2])?.Set(FrontSignSecond);
-                if (isDouble) instance.LookupParameter(backTextParams[2])?.Set(BackSignSecond);
-            }
-            else // Clear unused lines if rows decrease
-            {
-                instance.LookupParameter(frontTextParams[2])?.Set("");
-                if (isDouble) instance.LookupParameter(backTextParams[2])?.Set("");
-            }
-
-            if (SignRows >= 3)
-            {
-                instance.LookupParameter(frontTextParams[3])?.Set(FrontSignThird);
-                if (isDouble) instance.LookupParameter(backTextParams[3])?.Set(BackSignThird);
-            }
-            else // Clear unused lines if rows decrease
-            {
-                instance.LookupParameter(frontTextParams[3])?.Set("");
-                if (isDouble) instance.LookupParameter(backTextParams[3])?.Set("");
+                    MainInstruction = "【背面】标牌文字内容如下：",
+                    MainContent = $"第一行：{(string.IsNullOrEmpty(obj.BackSignFirst) ? "（空）" : obj.BackSignFirst)}\n" +
+                                  $"第二行：{(string.IsNullOrEmpty(obj.BackSignSecond) ? "（空）" : obj.BackSignSecond)}\n" +
+                                  $"第三行：{(string.IsNullOrEmpty(obj.BackSignThird) ? "（空）" : obj.BackSignThird)}",
+                    CommonButtons = TaskDialogCommonButtons.Ok
+                };
+                backDialog.Show();
             }
         }
+        //public ICommand EditContentCommand => new RelayCommand<GuidanceSignEntity>(EditContent);
+        //private void EditContent(GuidanceSignEntity entity)
+        //{
+        //    if (entity == null) return;
+
+        //    UniversalNewString subView = new UniversalNewString("请按规则修改标牌文字，保存更新", entity.EntityContent);
+        //    if (subView.ShowDialog() != true || !(subView.DataContext is NewStringViewModel vm) || string.IsNullOrWhiteSpace(vm.NewName))
+        //    {
+        //        return;
+        //    }
+
+        //    string newEditContent = vm.NewName;
+        //    if (newEditContent == entity.EntityContent) return;
+
+        //    // Parse content in UI thread
+        //    string frontContent = null;
+        //    string backContent = null;
+        //    if (newEditContent.Contains("|"))
+        //    {
+        //        string[] parts = newEditContent.Split(new[] { '|' }, 2, StringSplitOptions.None);
+        //        frontContent = parts[0].Trim();
+        //        backContent = parts.Length > 1 ? parts[1].Trim() : string.Empty;
+        //    }
+        //    else
+        //    {
+        //        frontContent = newEditContent;
+        //    }
+
+        //    string[] frontParts = frontContent.Split(new[] { ';', '；' }, StringSplitOptions.RemoveEmptyEntries);
+        //    int frontCount = Math.Min(frontParts.Length, 3);
+        //    FrontSignFirst = (frontCount > 0) ? RemovePrefix(frontParts[0].Trim()) : "-";
+        //    FrontSignSecond = (frontCount > 1) ? frontParts[1].Trim() : "-";
+        //    FrontSignThird = (frontCount > 2) ? frontParts[2].Trim() : "-";
+
+        //    int backCount = 0;
+        //    if (!string.IsNullOrEmpty(backContent))
+        //    {
+        //        string[] backParts = backContent.Split(new[] { ';', '；' }, StringSplitOptions.RemoveEmptyEntries);
+        //        backCount = Math.Min(backParts.Length, 3);
+        //        BackSignFirst = (backCount > 0) ? RemovePrefix(backParts[0].Trim()) : "-";
+        //        BackSignSecond = (backCount > 1) ? backParts[1].Trim() : "-";
+        //        BackSignThird = (backCount > 2) ? backParts[2].Trim() : "-";
+        //    }
+        //    else
+        //    {
+        //        BackSignFirst = "-";
+        //        BackSignSecond = "-";
+        //        BackSignThird = "-";
+        //    }
+        //    SignRows = Math.Max(frontCount, backCount);
+
+        //    ExternalHandler.Run(app =>
+        //    {
+        //        try
+        //        {
+        //            NewTransaction.Execute(Document, "修改标识文字", () =>
+        //            {
+        //                SetSignParameters(entity.Entity, entity.IsDouble);
+        //                // Also update the direct "标识内容" parameter if it exists
+        //                entity.Entity.LookupParameter("标识内容")?.Set(newEditContent);
+        //            });
+
+        //            System.Windows.Application.Current.Dispatcher.Invoke(() =>
+        //            {
+        //                entity.EntityContent = newEditContent; // Update UI bound property
+        //            });
+        //        }
+        //        catch (Exception ex)
+        //        {
+        //            System.Windows.Application.Current.Dispatcher.Invoke(() =>
+        //            {
+        //                TaskDialog.Show("错误", $"修改标识文字失败: {ex.Message}");
+        //                // Revert UI to model state if transaction fails
+        //                QueryElement(null);
+        //            });
+        //        }
+        //    });
+        //}
+        //private void SetSignParameters(FamilyInstance instance, bool isDouble)
+        //{
+        //    // Using a dictionary to map parameter names for cleaner access
+        //    Dictionary<int, string> frontTextParams = new Dictionary<int, string>
+        //{
+        //    {1, "文字转换"}, {2, "文字转换 第二行"}, {3, "文字转换 第三行"}
+        //};
+        //    Dictionary<int, string> backTextParams = new Dictionary<int, string>
+        //{
+        //    {1, "文字转换 背面"}, {2, "文字转换 第二行背面"}, {3, "文字转换 第三行背面"}
+        //};
+        //    Dictionary<int, string> countParams = new Dictionary<int, string>
+        //{
+        //    {1, "推荐数量 1块"}, {2, "推荐数量 2块"}, {3, "推荐数量 3块"}
+        //};
+
+        //    // Reset all count parameters to 0 first
+        //    foreach (var paramName in countParams.Values)
+        //    {
+        //        instance.LookupParameter(paramName)?.Set(0);
+        //    }
+
+        //    // Set counts based on SignRows
+        //    for (int i = 1; i <= SignRows; i++)
+        //    {
+        //        instance.LookupParameter(countParams[i])?.Set(1);
+        //    }
+
+        //    // Set text parameters
+        //    instance.LookupParameter(frontTextParams[1])?.Set(FrontSignFirst);
+        //    if (isDouble) instance.LookupParameter(backTextParams[1])?.Set(BackSignFirst);
+
+        //    if (SignRows >= 2)
+        //    {
+        //        instance.LookupParameter(frontTextParams[2])?.Set(FrontSignSecond);
+        //        if (isDouble) instance.LookupParameter(backTextParams[2])?.Set(BackSignSecond);
+        //    }
+        //    else // Clear unused lines if rows decrease
+        //    {
+        //        instance.LookupParameter(frontTextParams[2])?.Set("");
+        //        if (isDouble) instance.LookupParameter(backTextParams[2])?.Set("");
+        //    }
+
+        //    if (SignRows >= 3)
+        //    {
+        //        instance.LookupParameter(frontTextParams[3])?.Set(FrontSignThird);
+        //        if (isDouble) instance.LookupParameter(backTextParams[3])?.Set(BackSignThird);
+        //    }
+        //    else // Clear unused lines if rows decrease
+        //    {
+        //        instance.LookupParameter(frontTextParams[3])?.Set("");
+        //        if (isDouble) instance.LookupParameter(backTextParams[3])?.Set("");
+        //    }
+        //}
         private string RemovePrefix(string input)
         {
             // Simplified check, assuming prefixes are always 3 characters long followed by a separator

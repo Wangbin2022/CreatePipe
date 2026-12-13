@@ -7,172 +7,172 @@ using System.Text;
 
 namespace CreatePipe
 {
-    //0718 初步完成
-    [Transaction(TransactionMode.Manual)]
-    public class ElementCount : IExternalCommand
-    {
-        private Dictionary<string, ElementId> categoryDict = new Dictionary<string, ElementId>();
-        private List<string> _rawCategoryNames = new List<string>();
-        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
-        {
-            UIDocument uiDoc = commandData.Application.ActiveUIDocument;
-            Document doc = uiDoc.Document;
-            Autodesk.Revit.DB.View activeView = uiDoc.ActiveView;
-            UIApplication uiApp = commandData.Application;
+    ////0718 初步完成
+    //[Transaction(TransactionMode.Manual)]
+    //public class ElementCount : IExternalCommand
+    //{
+    //    private Dictionary<string, ElementId> categoryDict = new Dictionary<string, ElementId>();
+    //    private List<string> _rawCategoryNames = new List<string>();
+    //    public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+    //    {
+    //        UIDocument uiDoc = commandData.Application.ActiveUIDocument;
+    //        Document doc = uiDoc.Document;
+    //        Autodesk.Revit.DB.View activeView = uiDoc.ActiveView;
+    //        UIApplication uiApp = commandData.Application;
 
-            ////0717 改白名单收集控制类别，看原始已有类别查找代码
-            FilteredElementCollector collector = null;
-            ICollection<ElementId> idsToExclude = new FilteredElementCollector(doc).WhereElementIsNotElementType()
-                .WherePasses(new LogicalOrFilter(new ElementClassFilter(typeof(RevitLinkInstance)),
-                new ElementClassFilter(typeof(ImportInstance)))).ToElementIds();
-            // 1. 收集当前文档所有元素排除掉链接元素
-            if (idsToExclude.Count() > 0)
-            {
-                ExclusionFilter exclusionFilter = new ExclusionFilter(idsToExclude);
-                collector = new FilteredElementCollector(doc).WhereElementIsNotElementType().WherePasses(exclusionFilter);
-            }
-            else collector = new FilteredElementCollector(doc).WhereElementIsNotElementType();
-            categoryDict = new Dictionary<string, ElementId>();
-            // 定义需要排除的类别名称（黑名单）
-            HashSet<string> _excludedCategoryNames = new HashSet<string>
-            {
-                "<面积边界>","<房间分隔>","<空间分隔>",  "内部原点", "测量点", "项目基点", "主等高线","面积", "详图项目","中心线","HVAC 区","暖通空调分区","线","空间","房间","体量","体量楼层","组成部分","结构梁系统","结构区域钢筋",
-                "结构钢筋","光栅图像","建筑地坪","家具系统","建筑红线","<隔热层线>","<行进路线>","支座","垂直循环","<基于区域的负荷边界>"
-                // 如果有其他需要排除的，可以继续添加 
-            };
-            List<ElementId> countableIds = new List<ElementId>();
-            foreach (Element elem in collector)
-            {
-                Category cat = elem.Category;
-                // 过滤无效类别，并确保该类别在当前视图中是允许被隐藏的 + 模型类别过滤
-                if (cat != null && activeView.CanCategoryBeHidden(cat.Id) && cat.CategoryType == CategoryType.Model)
-                {
-                    if (_excludedCategoryNames.Contains(cat.Name)) continue;
-                    // 存入字典去重
-                    if (!categoryDict.ContainsKey(cat.Name))
-                    {
-                        categoryDict.Add(cat.Name, cat.Id);
-                        _rawCategoryNames.Add(cat.Name);
-                    }
-                    countableIds.Add(elem.Id);
-                }
-            }
-            if (categoryDict.Count == 0)
-            {
-                TaskDialog.Show("提示", "当前模型中没有可统计类别构件！");
-                return Result.Failed;
-            }
-            // 根据类别统计构件数量并选择操作，输出分析结果
-            TaskDialog td = new TaskDialog("选择操作")
-            {
-                MainInstruction = "请选择输出查询结果类型:",
-                MainIcon = TaskDialogIcon.TaskDialogIconInformation,
-                CommonButtons = TaskDialogCommonButtons.Cancel
-            };
-            td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "输出模型内构件类别组成分析结果");
-            td.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "输出模型内构件专业分布分析结果");
-            //td.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "导出构件按类别详细数量统计csv");
-            TaskDialogResult tdRes = td.Show();
-            if (tdRes == TaskDialogResult.Cancel) return Result.Cancelled;
-            //统计收集各类别总构件数，再次收集处理所有实例，是否可在上一步直接字典收集到ValueTuple
-            //创建一个新字典，用于高效计数 键 (Key): Category 的 ElementId
-            ////    值 (Value): 该 Category 下的实例数量 (int)
-            Dictionary<ElementId, int> categoryCounts = new Dictionary<ElementId, int>();
-            Dictionary<ElementId, int> symbolCounts = new Dictionary<ElementId, int>();
-            foreach (Element elem in collector)
-            {
-                Category category = elem.Category;
-                ElementId typeId = elem.GetTypeId();
-                if (category != null && _rawCategoryNames.Contains(category.Name))
-                {
-                    ElementId categoryId = category.Id;
-                    // 使用与统计Symbol时完全相同的字典逻辑
-                    if (categoryCounts.ContainsKey(categoryId))
-                    {
-                        categoryCounts[categoryId]++;
-                    }
-                    else
-                    {
-                        categoryCounts.Add(categoryId, 1);
-                    }
-                    // 检查类型ID是否有效
-                    if (typeId != null && typeId != ElementId.InvalidElementId)
-                    {
-                        // 如果字典中已经有这个类型ID，则数量加1
-                        if (symbolCounts.ContainsKey(typeId))
-                        {
-                            symbolCounts[typeId]++;
-                        }
-                        // 否则，将这个新的类型ID添加到字典中，数量设为1
-                        else
-                        {
-                            symbolCounts.Add(typeId, 1);
-                        }
-                    }
-                }
-            }
-            //只分析结果
-            if (tdRes == TaskDialogResult.CommandLink1)
-            {
-                //TaskDialog.Show("tt", "Analysis");
-                StringBuilder resultBuilder = new StringBuilder();
-                resultBuilder.AppendLine($"模型中包含约 {countableIds.Count()} 个物理模型实例。");
-                resultBuilder.AppendLine("====================================");
-                resultBuilder.AppendLine();
-                // 添加Symbol统计结果
-                resultBuilder.AppendLine($"▶ 这些实例分属于 {symbolCounts.Keys.Count} 个不同的构件类型/族。");
-                resultBuilder.AppendLine("------------------------------------");
-                resultBuilder.AppendLine("【类型】数量统计 (按数量降序):");
-                var sortedSymbols = symbolCounts.OrderByDescending(kvp => kvp.Value);
-                int countToShow = 10; // 最多显示前10条
-                int currentCount = 0;
-                foreach (KeyValuePair<ElementId, int> pair in sortedSymbols)
-                {
-                    if (currentCount >= countToShow)
-                    {
-                        resultBuilder.AppendLine($"... 以及另外 {sortedSymbols.Count() - countToShow} 种类型。");
-                        break;
-                    }
-                    ElementType typeElement = doc.GetElement(pair.Key) as ElementType;
-                    if (typeElement != null)
-                    {
-                        string typeName = (typeElement is FamilySymbol symbol) ? $"{symbol.Family.Name} : {typeElement.Name}" : typeElement.Name;
-                        resultBuilder.AppendLine($" - {typeName}: {pair.Value} 个");
-                        currentCount++;
-                    }
-                }
-                resultBuilder.AppendLine();
-                resultBuilder.AppendLine($"▶ 这些实例分布在 {categoryCounts.Keys.Count} 个不同的类别中。");
-                resultBuilder.AppendLine("------------------------------------");
-                resultBuilder.AppendLine("【类别】数量统计 (按数量降序):");
-                var sortedCategories = categoryCounts.OrderByDescending(kvp => kvp.Value);
-                foreach (KeyValuePair<ElementId, int> pair in sortedCategories)
-                {
-                    // Revit中Category没有直接的Element对象，但可以通过Id获取其信息
-                    // 注意：Category.GetCategory(doc, pair.Key) 是获取Category对象的标准方法
-                    Category categoryInfo = Category.GetCategory(doc, pair.Key);
-                    if (categoryInfo != null)
-                    {
-                        resultBuilder.AppendLine($" - {categoryInfo.Name}: {pair.Value} 个");
-                    }
-                }
-                //// 最终显示整合后的对话框
-                TaskDialog.Show("模型详细统计报告", resultBuilder.ToString());
-            }
-            //输出专业分析
-            else if (tdRes == TaskDialogResult.CommandLink2)
-            {
-                var analyzer = new ModelProfessionAnalyzer(doc);
-                string report = analyzer.GetDetailedReport();
-                TaskDialog.Show("分析结果", report);
-            }
-            else
-            {
-                TaskDialog.Show("tt", "ExportCsv");
-            }
-            return Result.Succeeded;
-        }
-    }
+    //        ////0717 改白名单收集控制类别，看原始已有类别查找代码
+    //        FilteredElementCollector collector = null;
+    //        ICollection<ElementId> idsToExclude = new FilteredElementCollector(doc).WhereElementIsNotElementType()
+    //            .WherePasses(new LogicalOrFilter(new ElementClassFilter(typeof(RevitLinkInstance)),
+    //            new ElementClassFilter(typeof(ImportInstance)))).ToElementIds();
+    //        // 1. 收集当前文档所有元素排除掉链接元素
+    //        if (idsToExclude.Count() > 0)
+    //        {
+    //            ExclusionFilter exclusionFilter = new ExclusionFilter(idsToExclude);
+    //            collector = new FilteredElementCollector(doc).WhereElementIsNotElementType().WherePasses(exclusionFilter);
+    //        }
+    //        else collector = new FilteredElementCollector(doc).WhereElementIsNotElementType();
+    //        categoryDict = new Dictionary<string, ElementId>();
+    //        // 定义需要排除的类别名称（黑名单）
+    //        HashSet<string> _excludedCategoryNames = new HashSet<string>
+    //        {
+    //            "<面积边界>","<房间分隔>","<空间分隔>",  "内部原点", "测量点", "项目基点", "主等高线","面积", "详图项目","中心线","HVAC 区","暖通空调分区","线","空间","房间","体量","体量楼层","组成部分","结构梁系统","结构区域钢筋",
+    //            "结构钢筋","光栅图像","建筑地坪","家具系统","建筑红线","<隔热层线>","<行进路线>","支座","垂直循环","<基于区域的负荷边界>"
+    //            // 如果有其他需要排除的，可以继续添加 
+    //        };
+    //        List<ElementId> countableIds = new List<ElementId>();
+    //        foreach (Element elem in collector)
+    //        {
+    //            Category cat = elem.Category;
+    //            // 过滤无效类别，并确保该类别在当前视图中是允许被隐藏的 + 模型类别过滤
+    //            if (cat != null && activeView.CanCategoryBeHidden(cat.Id) && cat.CategoryType == CategoryType.Model)
+    //            {
+    //                if (_excludedCategoryNames.Contains(cat.Name)) continue;
+    //                // 存入字典去重
+    //                if (!categoryDict.ContainsKey(cat.Name))
+    //                {
+    //                    categoryDict.Add(cat.Name, cat.Id);
+    //                    _rawCategoryNames.Add(cat.Name);
+    //                }
+    //                countableIds.Add(elem.Id);
+    //            }
+    //        }
+    //        if (categoryDict.Count == 0)
+    //        {
+    //            TaskDialog.Show("提示", "当前模型中没有可统计类别构件！");
+    //            return Result.Failed;
+    //        }
+    //        // 根据类别统计构件数量并选择操作，输出分析结果
+    //        TaskDialog td = new TaskDialog("选择操作")
+    //        {
+    //            MainInstruction = "请选择输出查询结果类型:",
+    //            MainIcon = TaskDialogIcon.TaskDialogIconInformation,
+    //            CommonButtons = TaskDialogCommonButtons.Cancel
+    //        };
+    //        td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "输出模型内构件类别组成分析结果");
+    //        td.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "输出模型内构件专业分布分析结果");
+    //        //td.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "导出构件按类别详细数量统计csv");
+    //        TaskDialogResult tdRes = td.Show();
+    //        if (tdRes == TaskDialogResult.Cancel) return Result.Cancelled;
+    //        //统计收集各类别总构件数，再次收集处理所有实例，是否可在上一步直接字典收集到ValueTuple
+    //        //创建一个新字典，用于高效计数 键 (Key): Category 的 ElementId
+    //        ////    值 (Value): 该 Category 下的实例数量 (int)
+    //        Dictionary<ElementId, int> categoryCounts = new Dictionary<ElementId, int>();
+    //        Dictionary<ElementId, int> symbolCounts = new Dictionary<ElementId, int>();
+    //        foreach (Element elem in collector)
+    //        {
+    //            Category category = elem.Category;
+    //            ElementId typeId = elem.GetTypeId();
+    //            if (category != null && _rawCategoryNames.Contains(category.Name))
+    //            {
+    //                ElementId categoryId = category.Id;
+    //                // 使用与统计Symbol时完全相同的字典逻辑
+    //                if (categoryCounts.ContainsKey(categoryId))
+    //                {
+    //                    categoryCounts[categoryId]++;
+    //                }
+    //                else
+    //                {
+    //                    categoryCounts.Add(categoryId, 1);
+    //                }
+    //                // 检查类型ID是否有效
+    //                if (typeId != null && typeId != ElementId.InvalidElementId)
+    //                {
+    //                    // 如果字典中已经有这个类型ID，则数量加1
+    //                    if (symbolCounts.ContainsKey(typeId))
+    //                    {
+    //                        symbolCounts[typeId]++;
+    //                    }
+    //                    // 否则，将这个新的类型ID添加到字典中，数量设为1
+    //                    else
+    //                    {
+    //                        symbolCounts.Add(typeId, 1);
+    //                    }
+    //                }
+    //            }
+    //        }
+    //        //只分析结果
+    //        if (tdRes == TaskDialogResult.CommandLink1)
+    //        {
+    //            //TaskDialog.Show("tt", "Analysis");
+    //            StringBuilder resultBuilder = new StringBuilder();
+    //            resultBuilder.AppendLine($"模型中包含约 {countableIds.Count()} 个物理模型实例。");
+    //            resultBuilder.AppendLine("====================================");
+    //            resultBuilder.AppendLine();
+    //            // 添加Symbol统计结果
+    //            resultBuilder.AppendLine($"▶ 这些实例分属于 {symbolCounts.Keys.Count} 个不同的构件类型/族。");
+    //            resultBuilder.AppendLine("------------------------------------");
+    //            resultBuilder.AppendLine("【类型】数量统计 (按数量降序):");
+    //            var sortedSymbols = symbolCounts.OrderByDescending(kvp => kvp.Value);
+    //            int countToShow = 10; // 最多显示前10条
+    //            int currentCount = 0;
+    //            foreach (KeyValuePair<ElementId, int> pair in sortedSymbols)
+    //            {
+    //                if (currentCount >= countToShow)
+    //                {
+    //                    resultBuilder.AppendLine($"... 以及另外 {sortedSymbols.Count() - countToShow} 种类型。");
+    //                    break;
+    //                }
+    //                ElementType typeElement = doc.GetElement(pair.Key) as ElementType;
+    //                if (typeElement != null)
+    //                {
+    //                    string typeName = (typeElement is FamilySymbol symbol) ? $"{symbol.Family.Name} : {typeElement.Name}" : typeElement.Name;
+    //                    resultBuilder.AppendLine($" - {typeName}: {pair.Value} 个");
+    //                    currentCount++;
+    //                }
+    //            }
+    //            resultBuilder.AppendLine();
+    //            resultBuilder.AppendLine($"▶ 这些实例分布在 {categoryCounts.Keys.Count} 个不同的类别中。");
+    //            resultBuilder.AppendLine("------------------------------------");
+    //            resultBuilder.AppendLine("【类别】数量统计 (按数量降序):");
+    //            var sortedCategories = categoryCounts.OrderByDescending(kvp => kvp.Value);
+    //            foreach (KeyValuePair<ElementId, int> pair in sortedCategories)
+    //            {
+    //                // Revit中Category没有直接的Element对象，但可以通过Id获取其信息
+    //                // 注意：Category.GetCategory(doc, pair.Key) 是获取Category对象的标准方法
+    //                Category categoryInfo = Category.GetCategory(doc, pair.Key);
+    //                if (categoryInfo != null)
+    //                {
+    //                    resultBuilder.AppendLine($" - {categoryInfo.Name}: {pair.Value} 个");
+    //                }
+    //            }
+    //            //// 最终显示整合后的对话框
+    //            TaskDialog.Show("模型详细统计报告", resultBuilder.ToString());
+    //        }
+    //        //输出专业分析
+    //        else if (tdRes == TaskDialogResult.CommandLink2)
+    //        {
+    //            var analyzer = new ModelProfessionAnalyzer(doc);
+    //            string report = analyzer.GetDetailedReport();
+    //            TaskDialog.Show("分析结果", report);
+    //        }
+    //        else
+    //        {
+    //            TaskDialog.Show("tt", "ExportCsv");
+    //        }
+    //        return Result.Succeeded;
+    //    }
+    //}
     /// <summary>
     /// 专业统计结果类
     /// </summary>

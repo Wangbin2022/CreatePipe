@@ -89,6 +89,33 @@ namespace CreatePipe.Form
             //var annoFamilies = new FilteredElementCollector(Document).OfClass(typeof(IndependentTag)).Cast<IndependentTag>().Where(s => s.Name.StartsWith("标记_标识")).ToList();
             //annoSignFamily = annoFamilies.FirstOrDefault();
         }
+        //public ICommand CheckSignContentCommand => new BaseBindingCommand(ExecuteCheckSignContent);
+        //private void ExecuteCheckSignContent(object obj)
+        //{
+        //    // ------------------ 第一次弹窗：正面内容 ------------------
+        //    TaskDialog frontDialog = new TaskDialog("标识信息校验 - 正面")
+        //    {
+        //        MainInstruction = "【正面】标牌文字内容如下：",
+        //        MainContent = $"第一行：{(string.IsNullOrEmpty(FrontSignFirst) ? "（空）" : FrontSignFirst)}\n" +
+        //                      $"第二行：{(string.IsNullOrEmpty(FrontSignSecond) ? "（空）" : FrontSignSecond)}\n" +
+        //                      $"第三行：{(string.IsNullOrEmpty(FrontSignThird) ? "（空）" : FrontSignThird)}",
+        //        CommonButtons = TaskDialogCommonButtons.Ok
+        //    };
+        //    frontDialog.Show();
+
+        //    // ------------------ 第二次弹窗：背面内容 ------------------
+        //    TaskDialog backDialog = new TaskDialog("标识信息校验 - 背面")
+        //    {
+        //        MainInstruction = "【背面】标牌文字内容如下：",
+        //        MainContent = $"第一行：{(string.IsNullOrEmpty(BackSignFirst) ? "（空）" : BackSignFirst)}\n" +
+        //                      $"第二行：{(string.IsNullOrEmpty(BackSignSecond) ? "（空）" : BackSignSecond)}\n" +
+        //                      $"第三行：{(string.IsNullOrEmpty(BackSignThird) ? "（空）" : BackSignThird)}",
+        //        CommonButtons = TaskDialogCommonButtons.Ok
+        //    };
+        //    backDialog.Show();
+        //}
+
+
         public Family HangSignFamily { get; set; }
         public Family AttachSignFamily { get; set; }
         public Family PillarSignFamily { get; set; }
@@ -497,6 +524,27 @@ namespace CreatePipe.Form
             // 确定行数（取正反面中较大的数量）
             SignRows = Math.Max(frontParts.Length, backCount);
             //TaskDialog.Show("tt", SignRows.ToString());
+            // ------------------ 第一次弹窗：正面内容 ------------------
+            TaskDialog frontDialog = new TaskDialog("标识信息校验 - 正面")
+            {
+                MainInstruction = "【正面】标牌文字内容如下(由上至下)：",
+                MainContent = $"第一行：{(string.IsNullOrEmpty(FrontSignFirst) ? "（空）" : FrontSignFirst)}\n" +
+                              $"第二行：{(string.IsNullOrEmpty(FrontSignSecond) ? "（空）" : FrontSignSecond)}\n" +
+                              $"第三行：{(string.IsNullOrEmpty(FrontSignThird) ? "（空）" : FrontSignThird)}",
+                CommonButtons = TaskDialogCommonButtons.Ok
+            };
+            frontDialog.Show();
+
+            // ------------------ 第二次弹窗：背面内容 ------------------
+            TaskDialog backDialog = new TaskDialog("标识信息校验 - 背面")
+            {
+                MainInstruction = "【背面】标牌文字内容如下(由上至下)：",
+                MainContent = $"第一行：{(string.IsNullOrEmpty(BackSignFirst) ? "（空）" : BackSignFirst)}\n" +
+                              $"第二行：{(string.IsNullOrEmpty(BackSignSecond) ? "（空）" : BackSignSecond)}\n" +
+                              $"第三行：{(string.IsNullOrEmpty(BackSignThird) ? "（空）" : BackSignThird)}",
+                CommonButtons = TaskDialogCommonButtons.Ok
+            };
+            backDialog.Show();
         }
         private string RemovePrefix(string input)
         {

@@ -95,9 +95,9 @@ IsReadOnly="True" ElementStyle="{StaticResource TextVerticalCenter}"/>
                                             SortMemberPath="EntityContent">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <Button Command="{Binding DataContext.EditContentCommand,
+                                <Button Command="{Binding DataContext.CheckSignContentCommand,
                               RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                    CommandParameter="{Binding}"
+                                        CommandParameter="{Binding .}"
                     Height="auto"
                     HorizontalAlignment="Stretch"
                                         Background="Transparent">

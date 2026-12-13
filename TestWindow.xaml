@@ -58,6 +58,18 @@
             </Grid.RowDefinitions>
         </Grid>
         <StackPanel Margin="10">
+            <ComboBox ItemsSource="{Binding AllFamilies}"
+          IsEditable="True"
+          IsTextSearchEnabled="False"
+          Text="{Binding SelectedFamily,
+                         Mode=TwoWay,
+                         UpdateSourceTrigger=PropertyChanged,
+                         ValidatesOnNotifyDataErrors=True}"
+          Margin="5" />
+
+            <TextBlock Text="{Binding InputError}"
+           Foreground="Red"
+           Margin="5" />
             <!--<TextBlock Text="只能输入整数（正数）："/>
             <TextBox bv:NumericInputBehavior.IsNumericEnabled="True"
                          Text="{Binding D, UpdateSourceTrigger=PropertyChanged}"
@@ -75,9 +87,7 @@
             <ComboBox ItemsSource="{Binding AvailablePartTypes}" 
        SelectedItem="{Binding SelectedPartType}" 
        Height="26"/>-->
-        </StackPanel>
-  
-       
+        </StackPanel>     
  
         <!--<db:DrawerButton Content="点击展开抽屉菜单" 
                             HorizontalAlignment="Center" 
@@ -105,7 +115,7 @@
         </db:DrawerButton>-->
 
         <DockPanel Grid.Row="2" Margin="0,5,5,5">
-            <Button  Content="test " Command="{Binding DrawTableCommand}"
+            <Button  Content="test " Command="{Binding TestCommand}"
                      HorizontalAlignment="Stretch" Click="btn_OK_Click"/>
         </DockPanel>
     </Grid>

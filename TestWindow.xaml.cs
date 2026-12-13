@@ -1,6 +1,11 @@
 ﻿using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using CreatePipe.cmd;
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 
@@ -119,16 +124,138 @@ namespace CreatePipe
             _doc = _uidoc.Document;
 
         }
-        public ICommand DrawTableCommand => new BaseBindingCommand(DrawTable);
-        private void DrawTable(object obj)
+        //public List<string> AllFamilies { get; set; } = new List<string> { "a", "b", "c" };
+        //public string SelectedFamily { get; set; } = "";
+        //public ICommand TestCommand => new BaseBindingCommand(DrawTest);
+        //private void DrawTest(object obj)
+        //{
+        //    TaskDialog.Show("tt", SelectedFamily);
+        //}
+        public List<string> AllFamilies { get; set; } =
+       new List<string> { "1.5", "2", "3.14" };
+
+        private string _selectedFamily = "";
+        private readonly Dictionary<string, List<string>> _errors =
+            new Dictionary<string, List<string>>();
+
+        public string SelectedFamily
         {
-            TaskDialog.Show("tt", "PASS");
+            get => _selectedFamily;
+            set
+            {
+                if (_selectedFamily == value)
+                    return;
+
+                _selectedFamily = value;
+                OnPropertyChanged();
+
+                ValidateSelectedFamily();
+                ErrorsChanged?.Invoke(
+                    this,
+                    new DataErrorsChangedEventArgs(nameof(SelectedFamily)));
+
+                OnPropertyChanged(nameof(InputError));
+                CommandManager.InvalidateRequerySuggested();
+            }
         }
 
-        public string D { get; set; } = "0";
-        public ICommand SaveConfigCommand => new BaseBindingCommand(SaveConfig);
-        private void SaveConfig(object obj)
+        public string InputError
         {
+            get
+            {
+                if (double.TryParse(
+                    SelectedFamily,
+                    NumberStyles.Float,
+                    CultureInfo.CurrentCulture,
+                    out _))
+                {
+                    return "";
+                }
+
+                return string.IsNullOrWhiteSpace(SelectedFamily)
+                    ? "请输入一个数字。"
+                    : "输入无效，请输入 double 数值。";
+            }
         }
+
+        public bool HasErrors =>
+            !double.TryParse(
+                SelectedFamily,
+                NumberStyles.Float,
+                CultureInfo.CurrentCulture,
+                out _);
+
+        public IEnumerable GetErrors(string propertyName)
+        {
+            if (propertyName == nameof(SelectedFamily) &&
+                _errors.TryGetValue(propertyName, out var errors))
+            {
+                return errors;
+            }
+
+            return null;
+        }
+
+        public event EventHandler<DataErrorsChangedEventArgs> ErrorsChanged;
+        public ICommand TestCommand => new BaseBindingCommand(DrawTest);
+        //public ICommand TestCommand => new BaseBindingCommand(DrawTest, CanDrawTest);
+
+        private void DrawTest(object obj)
+        {
+            if (!double.TryParse(
+                SelectedFamily,
+                NumberStyles.Float,
+                CultureInfo.CurrentCulture,
+                out double value))
+            {
+                TaskDialog.Show("输入错误", "请输入有效的 double 数值。");
+                return;
+            }
+
+            TaskDialog.Show("tt", value.ToString(CultureInfo.CurrentCulture));
+        }
+
+        private bool CanDrawTest(object obj) =>
+            double.TryParse(
+                SelectedFamily,
+                NumberStyles.Float,
+                CultureInfo.CurrentCulture,
+                out _);
+
+        private void ValidateSelectedFamily()
+        {
+            string propertyName = nameof(SelectedFamily);
+
+            if (double.TryParse(
+                SelectedFamily,
+                NumberStyles.Float,
+                CultureInfo.CurrentCulture,
+                out _))
+            {
+                _errors.Remove(propertyName);
+            }
+            else
+            {
+                _errors[propertyName] = new List<string>
+            {
+                string.IsNullOrWhiteSpace(SelectedFamily)
+                    ? "请输入一个数字。"
+                    : "输入无效，请输入 double 数值。"
+            };
+            }
+        }
+
+
+        //public ICommand DrawTableCommand => new BaseBindingCommand(DrawTable);
+        //private void DrawTable(object obj)
+        //{
+        //    TaskDialog.Show("tt", "PASS");
+        //}
+
+        //public string D { get; set; } = "0";
+        //public ICommand SaveConfigCommand => new BaseBindingCommand(SaveConfig);
+        //private void SaveConfig(object obj)
+        //{
+        //}
     }
 }
