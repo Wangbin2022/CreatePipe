@@ -6,12 +6,13 @@ using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Selection;
 using CreatePipe.filter;
 using CreatePipe.Form;
+using CreatePipe.OfficalSamples;
 using CreatePipe.Utils;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
-using System.Windows.Controls;
+
 
 namespace CreatePipe
 {
@@ -23,17 +24,110 @@ namespace CreatePipe
         {
             UIDocument uiDoc = commandData.Application.ActiveUIDocument;
             Document doc = uiDoc.Document;
-            Autodesk.Revit.DB.View view = uiDoc.ActiveView;
+            Autodesk.Revit.DB.View activeView = uiDoc.ActiveView;
             UIApplication uiApp = commandData.Application;
 
-            ////1213 改标记牌放置
-            //GuidanceSignPlaceView guidanceSignPlace = new GuidanceSignPlaceView(uiApp);
-            //guidanceSignPlace.Show();
-            //1213 改标记牌管理
-            GuidanceSignManagerView guidanceSignManager = new GuidanceSignManagerView(uiApp);
-            guidanceSignManager.Show();
+            //1214 轴网标注
+            // 仅允许在平面或天花板平面视图中执行
+            if (activeView.ViewType != ViewType.FloorPlan &&
+                activeView.ViewType != ViewType.CeilingPlan &&
+                activeView.ViewType != ViewType.EngineeringPlan)
+            {
+                TaskDialog.Show("错误", "请在平面视图中运行此命令！");
+                return Result.Failed;
+            }
+
+            //1215 传统轴网标注测试 
+            //IList<Reference> selectedRefs = uiDoc.Selection.PickObjects(ObjectType.Element, new GridFilter(), "请框选需要标注的轴网（支持框选水平和竖直轴线）");
+            //if (selectedRefs.Count < 2) return Result.Cancelled;
+            ////// 提取轴线对象，仅处理直线型轴线
+            //List<Grid> grids = selectedRefs.Select(r => doc.GetElement(r) as Grid).Where(g => g != null && g.Curve is Line).ToList();
+            ////要先检验轴网之间全部平行，自动排除
+
+            IList<Reference> selectedRefs = uiDoc.Selection.PickObjects(ObjectType.Element, new GridFilter(), "请框选需要标注的轴网（支持框选水平和竖直轴线）");
+            if (selectedRefs == null || selectedRefs.Count < 2) return Result.Cancelled;
+            // 保存有效直线轴网及对应的原始 Reference
+            var straightGridRefs = new List<(Reference Ref, Grid Grid, Line Line)>();
+            int nonStraightRefCount = 0;
+            foreach (Reference reference in selectedRefs)
+            {
+                Grid grid = doc.GetElement(reference) as Grid;
+                if (grid?.Curve is Line line)
+                {
+                    straightGridRefs.Add((reference, grid, line));
+                }
+                else
+                {
+                    // 包括无法解析为 Grid 的 Reference，以及圆弧等非直线轴网
+                    nonStraightRefCount++;
+                }
+            }
+            if (straightGridRefs.Count == 0)
+            {
+                TaskDialog.Show("轴网筛选结果", $"未找到可用于标注的直线轴网。\n排除非直线或无效轴网：{nonStraightRefCount} 个。");
+                return Result.Cancelled;
+            }
+            // 找出与其他直线平行数量最多的基准线。
+            // 与基准线方向平行的轴网组成保留组。
+            // 数量相同时保留 selectedRefs 中较早出现的基准线对应组。
+            List<(Reference Ref, Grid Grid, Line Line)> retainedGridRefs = null;
+            int maxParallelCount = 0;
+            foreach (var candidate in straightGridRefs)
+            {
+                var parallelGroup = straightGridRefs.Where(item => candidate.Line.IsParallelTo(item.Line)).ToList();
+                if (parallelGroup.Count > maxParallelCount)
+                {
+                    maxParallelCount = parallelGroup.Count;
+                    retainedGridRefs = parallelGroup;
+                }
+            }
+            // 直线中未进入保留平行组的数量
+            int nonParallelRefCount = straightGridRefs.Count - retainedGridRefs.Count;
+            // 使用筛选后的轴网和 Reference 继续后续标注逻辑
+            List<Grid> grids = retainedGridRefs.Select(item => item.Grid).ToList();
+            List<Reference> refsForDimension = retainedGridRefs.Select(item => item.Ref).ToList();
+            // 例如，后续构造尺寸引用时使用 refsForDimension，
+
+            //标注放置点设置为无捕捉，选择放置点
+            XYZ selPoint = uiDoc.Selection.PickPoint(ObjectSnapTypes.None, "选择尺寸放置点");
+            //标注引用集合
+            ReferenceArray referenceArray1 = new ReferenceArray();
+            foreach (var g in refsForDimension)
+            {
+                Grid grid = doc.GetElement(g) as Grid;
+                if (grid != null && grid.Curve is Line)
+                {
+                    referenceArray1.Append(g);
+                }
+            }
+            //取任意轴网定位线，拾取点作垂涎，以此为尺寸标注线
+            Grid tmpGrid = doc.GetElement(refsForDimension.FirstOrDefault()) as Grid;
+            Line tempLine = tmpGrid.Curve as Line;
+            //无限延长线保证放置点投影到线上
+            tempLine.MakeUnbound();
+            //点Z值坐标调0，轴网基准在0
+            selPoint = new XYZ(selPoint.X, selPoint.Y, 0);
+            //取投影点
+            XYZ targetPoint = tempLine.Project(selPoint).XYZPoint;
+            //两点确定方向向量，转为单位向量
+            XYZ direction = (targetPoint - selPoint).Normalize();
+            //创建标注线
+            Line dimLine = Line.CreateUnbound(selPoint, direction);
+            DimensionType dimType = new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).FirstOrDefault() as DimensionType;
+            using (Transaction tx = new Transaction(doc, "自动轴网尺寸标注"))
+            {
+                tx.Start();
+                doc.Create.NewDimension(activeView, dimLine, referenceArray1, dimType);
+                tx.Commit();
+            }
 
 
+
+            //结束报告直线操作
+            TaskDialog.Show("轴网筛选结果", $"已标注平行轴网：{retainedGridRefs.Count} 个\n" + $"排除非直线或无效轴网：{nonStraightRefCount} 个\n" + $"排除非平行轴网：{nonParallelRefCount} 个");
+
+
+         
 
             ////1201 重新实现拾取构件翻模
             //try
@@ -463,8 +557,81 @@ namespace CreatePipe
             //}
             ////例程结束
 
+            ////1213 改标记牌放置
+            //GuidanceSignPlaceView guidanceSignPlace = new GuidanceSignPlaceView(uiApp);
+            //guidanceSignPlace.Show();
+            ////1213 改标记牌管理
+            //GuidanceSignManagerView guidanceSignManager = new GuidanceSignManagerView(uiApp);
+            //guidanceSignManager.Show();
+            ////1214 改删除逻辑，解决无效cad连接问题，先解锁再删除试一下
+            //// 1. 收集所有的 CAD 实例 (包括导入的和链接的)
+            //var importInstances = new FilteredElementCollector(doc)
+            //    .OfClass(typeof(ImportInstance))
+            //    .Cast<ImportInstance>()
+            //    .ToList();
+            //// 2. 收集所有的 CADLinkType (管理链接面板中的项)
+            //var cadLinkTypes = new FilteredElementCollector(doc)
+            //    .OfClass(typeof(CADLinkType))
+            //    .Cast<CADLinkType>()
+            //    .ToList();
+            //string actionName = "temp";
+            //NewTransaction.Execute(doc, actionName, () =>
+            //{
+            //    // ====== 第一步：解锁并删除所有的 ImportInstance (实例) ======
+            //    foreach (var instance in importInstances)
+            //    {
+            //        if (!instance.IsValidObject) continue;
+            //        try
+            //        {
+            //            // 核心：若被锁定必须先解锁，否则 Delete 必报错
+            //            if (instance.Pinned)
+            //            {
+            //                instance.Pinned = false;
+            //            }
+            //            doc.Delete(instance.Id);
+            //        }
+            //        catch
+            //        {
+            //            // 忽略个别受保护无法删除的实例，保证主流程继续
+            //        }
+            //    }
+            //    // ====== 第二步：删除 CADLinkType (类型/管理链接中的项) ======
+            //    foreach (var linkType in cadLinkTypes)
+            //    {
+            //        if (!linkType.IsValidObject) continue;
+            //        try
+            //        {
+            //            if (linkType.Pinned)
+            //            {
+            //                linkType.Pinned = false;
+            //            }
+            //            // 检查元素是否依然有效（因为有些在删除实例时可能已经被级联删除了）
+            //            if (doc.GetElement(linkType.Id) != null)
+            //            {
+            //                doc.Delete(linkType.Id);
+            //            }
+            //        }
+            //        catch
+            //        {
+            //            // 捕获失效链接可能引发的 InternalException 等
+            //        }
+            //    }
+            //});
+            ////例程结束
             return Result.Succeeded;
         }
+
+        bool PointOnTheLeft(XYZ point, XYZ point1, XYZ point2)
+        {
+            double r = (point1.X - point2.X) / (point1.Y - point2.Y) * (point.Y - point2.Y) + point2.X;
+            if (r > point.X)
+            {
+                return true;
+            }
+            return false;
+        }    
+
+
         //初生成矩形柱方法
         /// <summary>
         /// 根据给定的尺寸，查找或创建一个新的柱族类型
@@ -656,10 +823,8 @@ namespace CreatePipe
         //1129 房间画三角辅助方法
         // Revit 内部长度单位为英尺。短于此值的轮廓边会导致预检失败。
         private const double MinEdgeFeet = 0.01;
-
         // 圆弧离散后的边长阈值。应大于或等于 MinEdgeFeet。
         private const double ArcChordFeet = 0.05;
-
         private const double Eps = 1e-9;
         private static bool TryGetRoomPolygon(Room room, out List<XYZ> polygon, out string error)
         {
@@ -769,7 +934,6 @@ namespace CreatePipe
 
             return true;
         }
-
         private static void RemoveClosingDuplicate(List<XYZ> points)
         {
             if (points.Count > 1 &&
@@ -778,11 +942,7 @@ namespace CreatePipe
                 points.RemoveAt(points.Count - 1);
             }
         }
-
-        private static bool TryTriangulate(
-            List<XYZ> polygon,
-            out List<Triangle> triangles,
-            out string error)
+        private static bool TryTriangulate(List<XYZ> polygon, out List<Triangle> triangles, out string error)
         {
             triangles = new List<Triangle>();
             error = null;
@@ -852,11 +1012,7 @@ namespace CreatePipe
 
             return triangles.Count == polygon.Count - 2;
         }
-        private static bool TryThreeColor(
-         List<Triangle> triangles,
-         int vertexCount,
-         out List<int> guardVertices,
-         out string error)
+        private static bool TryThreeColor(List<Triangle> triangles, int vertexCount, out List<int> guardVertices, out string error)
         {
             guardVertices = new List<int>();
             error = null;
@@ -898,7 +1054,6 @@ namespace CreatePipe
 
             return true;
         }
-
         private static bool ColorGraph(HashSet<int>[] graph, int[] colors)
         {
             int vertex = -1;
@@ -942,13 +1097,11 @@ namespace CreatePipe
 
             return false;
         }
-
         private static void AddEdge(HashSet<int>[] graph, int a, int b)
         {
             graph[a].Add(b);
             graph[b].Add(a);
         }
-
         private static bool PointInTriangle(XYZ p, XYZ a, XYZ b, XYZ c)
         {
             double c1 = Cross(a, b, p);
@@ -957,13 +1110,11 @@ namespace CreatePipe
 
             return c1 >= -Eps && c2 >= -Eps && c3 >= -Eps;
         }
-
         private static double Cross(XYZ a, XYZ b, XYZ c)
         {
             return (b.X - a.X) * (c.Y - a.Y)
                  - (b.Y - a.Y) * (c.X - a.X);
         }
-
         private static double SignedArea(List<XYZ> polygon)
         {
             double area = 0;
@@ -977,13 +1128,7 @@ namespace CreatePipe
 
             return area * 0.5;
         }
-
-        private static void AddDetailLine(
-            Document doc,
-            View view,
-            SketchPlane sketchPlane,
-            XYZ a,
-            XYZ b)
+        private static void AddDetailLine(Document doc, View view, SketchPlane sketchPlane, XYZ a, XYZ b)
         {
             if (a.DistanceTo(b) <= Eps)
                 return;
@@ -991,12 +1136,7 @@ namespace CreatePipe
             Line line = Line.CreateBound(a, b);
             doc.Create.NewDetailCurve(view, line);
         }
-
-        private static void AddGuardMarker(
-            Document doc,
-            View view,
-            SketchPlane sketchPlane,
-            XYZ point)
+        private static void AddGuardMarker(Document doc, View view, SketchPlane sketchPlane, XYZ point)
         {
             // 用两条短详图线绘制 X 形守卫标记。
             double halfSize = 0.3;
@@ -1008,20 +1148,6 @@ namespace CreatePipe
             doc.Create.NewDetailCurve(view, Line.CreateBound(a, b));
             doc.Create.NewDetailCurve(view, Line.CreateBound(c, d));
         }
-
-        private class RoomSelectionFilter : ISelectionFilter
-        {
-            public bool AllowElement(Element element)
-            {
-                return element is Room;
-            }
-
-            public bool AllowReference(Reference reference, XYZ position)
-            {
-                return false;
-            }
-        }
-
         private class Triangle
         {
             public int A { get; private set; }
