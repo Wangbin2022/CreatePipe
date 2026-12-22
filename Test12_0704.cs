@@ -5,14 +5,10 @@ using Autodesk.Revit.DB.Structure;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Selection;
 using CreatePipe.filter;
-using CreatePipe.Form;
-using CreatePipe.OfficalSamples;
 using CreatePipe.Utils;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace CreatePipe
 {
@@ -148,218 +144,146 @@ namespace CreatePipe
             //}
             ////例程结束
 
-            //1221 改两点标注思路
-            // 1. 只在平面视图执行
-            if (!(activeView is ViewPlan))
-            {
-                TaskDialog.Show("提示", "请在平面视图中执行。");
-                return Result.Cancelled;
-            }
-
-            Reference r1, r2;
-            try
-            {
-                r1 = uiDoc.Selection.PickObject(ObjectType.Element, "选择族实例");
-                r2 = uiDoc.Selection.PickObject(ObjectType.Element, "选择轴网");
-            }
-            catch (Autodesk.Revit.Exceptions.OperationCanceledException)
-            {
-                return Result.Cancelled;
-            }
-
-            FamilyInstance fi = doc.GetElement(r1.ElementId) as FamilyInstance;
-            Grid grid = doc.GetElement(r2.ElementId) as Grid;
-
-            if (fi == null || grid == null)
-            {
-                TaskDialog.Show("错误", "请选择一个族实例和一根轴网。");
-                return Result.Failed;
-            }
-
-            Line gridCurve = grid.Curve as Line;
-            if (gridCurve == null)
-            {
-                TaskDialog.Show("错误", "仅支持直线轴网。");
-                return Result.Failed;
-            }
-
-            // 2. 取族实例中心点
-            XYZ center;
-            if (fi.Location is LocationPoint lp)
-            {
-                center = lp.Point;
-            }
-            else if (fi.Location is LocationCurve lc)
-            {
-                center = lc.Curve.Evaluate(0.5, true);
-            }
-            else
-            {
-                BoundingBoxXYZ bb = fi.get_BoundingBox(activeView);
-                if (bb == null)
-                {
-                    TaskDialog.Show("错误", "无法获取族实例中心点。");
-                    return Result.Failed;
-                }
-                center = bb.Min.Add(bb.Max).Multiply(0.5);
-            }
-
-            XYZ viewDir = activeView.ViewDirection.Normalize();
-
-            // 把点投影到当前平面视图的视图平面
-            XYZ center2d = center.Subtract(
-                viewDir.Multiply(center.Subtract(activeView.Origin).DotProduct(viewDir)));
-
-            XYZ g0 = gridCurve.GetEndPoint(0);
-            XYZ g1 = gridCurve.GetEndPoint(1);
-
-            g0 = g0.Subtract(viewDir.Multiply(g0.Subtract(activeView.Origin).DotProduct(viewDir)));
-            g1 = g1.Subtract(viewDir.Multiply(g1.Subtract(activeView.Origin).DotProduct(viewDir)));
-
-            XYZ gridDir = g1.Subtract(g0).Normalize();
-            if (gridDir.GetLength() < 1e-6)
-            {
-                TaskDialog.Show("错误", "轴网在当前视图平面内投影长度为零。");
-                return Result.Failed;
-            }
-
-            // 3. center 投影到轴网投影直线，得到垂足
-            double t = center2d.Subtract(g0).DotProduct(gridDir);
-            XYZ foot = g0.Add(gridDir.Multiply(t));
-
-            double distance = center2d.DistanceTo(foot);
-            if (distance < 1e-6)
-            {
-                TaskDialog.Show("提示", "族实例中心已在轴线上，距离为 0。");
-                return Result.Failed;
-            }
-
-            // 尺寸线方向：中心点 -> 垂足，垂直于轴网且在视图平面内
-            XYZ dimDir = foot.Subtract(center2d).Normalize();
-
-            // 两条辅助线：均平行于轴网，一条过中心点，一条过垂足
-            double ext = 1.0; // 辅助线半长，英尺，约 304.8 mm，可按需要调整
-            Line auxLine1 = Line.CreateBound(
-                center2d.Subtract(gridDir.Multiply(ext)),
-                center2d.Add(gridDir.Multiply(ext)));
-
-            Line auxLine2 = Line.CreateBound(
-                foot.Subtract(gridDir.Multiply(ext)),
-                foot.Add(gridDir.Multiply(ext)));
-
-            // 尺寸线通过中心点和垂足
-            Line dimLine = Line.CreateUnbound(center2d, dimDir);
-
-            using (Transaction tx = new Transaction(doc, "标注族实例中心到轴网距离"))
-            {
-                tx.Start();
-
-                // 4. 在视图平面创建 SketchPlane 和两条辅助 ModelCurve
-                Plane plane = Plane.CreateByNormalAndOrigin(viewDir, activeView.Origin);
-                SketchPlane skPlane = SketchPlane.Create(doc, plane);
-
-                ModelCurve mc1 = doc.Create.NewModelCurve(auxLine1, skPlane);
-                ModelCurve mc2 = doc.Create.NewModelCurve(auxLine2, skPlane);
-
-                Reference ref1 = mc1.GeometryCurve.Reference;
-                Reference ref2 = mc2.GeometryCurve.Reference;
-
-                if (ref1 == null || ref2 == null)
-                {
-                    tx.RollBack();
-                    TaskDialog.Show("错误", "无法获取辅助模型线的有效引用。");
-                    return Result.Failed;
-                }
-
-                // 5. 校验两条辅助线均与轴网平面投影平行
-                XYZ d1 = mc1.GeometryCurve.GetEndPoint(1)
-                    .Subtract(mc1.GeometryCurve.GetEndPoint(0)).Normalize();
-                XYZ d2 = mc2.GeometryCurve.GetEndPoint(1)
-                    .Subtract(mc2.GeometryCurve.GetEndPoint(0)).Normalize();
-
-                const double tol = 1e-6;
-                if (d1.CrossProduct(gridDir).GetLength() > tol ||
-                    d2.CrossProduct(gridDir).GetLength() > tol)
-                {
-                    tx.RollBack();
-                    TaskDialog.Show("错误", "辅助线与轴网不平行，已取消标注。");
-                    return Result.Failed;
-                }
-
-                // 第二条辅助线过垂足，而垂足在轴网投影线上，
-                // 故第二条辅助线与轴网在视图平面内重合；
-                // 两条辅助线平行，满足 NewDimension 的参照条件。
-                ReferenceArray ra = new ReferenceArray();
-                ra.Append(ref1);
-                ra.Append(ref2);
-
-                if (ra.Size < 2)
-                {
-                    tx.RollBack();
-                    TaskDialog.Show("错误", "有效引用不足两个。");
-                    return Result.Failed;
-                }
-
-                ElementId typeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
-                DimensionType dimType = doc.GetElement(typeId) as DimensionType;
-
-                Dimension dim;
-                if (dimType != null)
-                    dim = doc.Create.NewDimension(activeView, dimLine, ra, dimType);
-                else
-                    dim = doc.Create.NewDimension(activeView, dimLine, ra);
-
-                tx.Commit();
-
-                double mm = dim.Value.Value * 304.8;
-                TaskDialog.Show("成功", $"标注值：{mm:F1} mm");
-            }
-            //两点固定演示代码OK
-            //XYZ viewDir = activeView.ViewDirection.Normalize();
-            //// 1. 定义两条相互平行的辅助线
-            ////    方向取视图的水平方向（X），两条线在 Y 方向错开
-            //XYZ lineDir = new XYZ(1, 0, 0);
-            //if (lineDir.CrossProduct(viewDir).GetLength() < 1e-6)
+            ////1221 改两点标注思路.OK
+            //// 1. 只在平面视图执行
+            //if (!(activeView is ViewPlan))
             //{
-            //    // 如果 X 方向与视图法向平行，换 Y 方向
-            //    lineDir = new XYZ(0, 1, 0);
+            //    TaskDialog.Show("提示", "请在平面视图中执行。");
+            //    return Result.Cancelled;
             //}
-            //double yOffset1 = 0;
-            //double yOffset2 = 5000.0 / 304.8; // 5000 mm 转英尺
-            //Line line1 = Line.CreateBound(new XYZ(0, yOffset1, 0), new XYZ(lineDir.X * 10, yOffset1, 0));
-            //Line line2 = Line.CreateBound(new XYZ(0, yOffset2, 0), new XYZ(lineDir.X * 10, yOffset2, 0));
-            //using (Transaction tx = new Transaction(doc, "演示线性标注"))
+            //Reference r1, r2;
+            //try
+            //{
+            //    r1 = uiDoc.Selection.PickObject(ObjectType.Element, "选择族实例");
+            //    r2 = uiDoc.Selection.PickObject(ObjectType.Element, "选择轴网");
+            //}
+            //catch (Autodesk.Revit.Exceptions.OperationCanceledException)
+            //{
+            //    return Result.Cancelled;
+            //}
+            //FamilyInstance fi = doc.GetElement(r1.ElementId) as FamilyInstance;
+            //Grid grid = doc.GetElement(r2.ElementId) as Grid;
+            //if (fi == null || grid == null)
+            //{
+            //    TaskDialog.Show("错误", "请选择一个族实例和一根轴网。");
+            //    return Result.Failed;
+            //}
+            //Line gridCurve = grid.Curve as Line;
+            //if (gridCurve == null)
+            //{
+            //    TaskDialog.Show("错误", "仅支持直线轴网。");
+            //    return Result.Failed;
+            //}
+            //// 2. 取族实例中心点
+            //XYZ center;
+            //if (fi.Location is LocationPoint lp)
+            //{
+            //    center = lp.Point;
+            //}
+            //else if (fi.Location is LocationCurve lc)
+            //{
+            //    center = lc.Curve.Evaluate(0.5, true);
+            //}
+            //else
+            //{
+            //    BoundingBoxXYZ bb = fi.get_BoundingBox(activeView);
+            //    if (bb == null)
+            //    {
+            //        TaskDialog.Show("错误", "无法获取族实例中心点。");
+            //        return Result.Failed;
+            //    }
+            //    center = bb.Min.Add(bb.Max).Multiply(0.5);
+            //}
+            //XYZ viewDir = activeView.ViewDirection.Normalize();
+            //// 把点投影到当前平面视图的视图平面
+            //XYZ center2d = center.Subtract(
+            //    viewDir.Multiply(center.Subtract(activeView.Origin).DotProduct(viewDir)));
+            //XYZ g0 = gridCurve.GetEndPoint(0);
+            //XYZ g1 = gridCurve.GetEndPoint(1);
+            //g0 = g0.Subtract(viewDir.Multiply(g0.Subtract(activeView.Origin).DotProduct(viewDir)));
+            //g1 = g1.Subtract(viewDir.Multiply(g1.Subtract(activeView.Origin).DotProduct(viewDir)));
+            //XYZ gridDir = g1.Subtract(g0).Normalize();
+            //if (gridDir.GetLength() < 1e-6)
+            //{
+            //    TaskDialog.Show("错误", "轴网在当前视图平面内投影长度为零。");
+            //    return Result.Failed;
+            //}
+            //// 3. center 投影到轴网投影直线，得到垂足
+            //double t = center2d.Subtract(g0).DotProduct(gridDir);
+            //XYZ foot = g0.Add(gridDir.Multiply(t));
+            //double distance = center2d.DistanceTo(foot);
+            //if (distance < 1e-6)
+            //{
+            //    TaskDialog.Show("提示", "族实例中心已在轴线上，距离为 0。");
+            //    return Result.Failed;
+            //}
+            //// 尺寸线方向：中心点 -> 垂足，垂直于轴网且在视图平面内
+            //XYZ dimDir = foot.Subtract(center2d).Normalize();
+            //// 两条辅助线：均平行于轴网，一条过中心点，一条过垂足
+            //double ext = 1.0; // 辅助线半长，英尺，约 304.8 mm，可按需要调整
+            //Line auxLine1 = Line.CreateBound(
+            //    center2d.Subtract(gridDir.Multiply(ext)),
+            //    center2d.Add(gridDir.Multiply(ext)));
+            //Line auxLine2 = Line.CreateBound(
+            //    foot.Subtract(gridDir.Multiply(ext)),
+            //    foot.Add(gridDir.Multiply(ext)));
+            //// 尺寸线通过中心点和垂足
+            //Line dimLine = Line.CreateUnbound(center2d, dimDir);
+            //using (Transaction tx = new Transaction(doc, "标注族实例中心到轴网距离"))
             //{
             //    tx.Start();
-            //    // 2. 为两条线创建 SketchPlane（使用视图平面）
-            //    Plane plane = Plane.CreateByNormalAndOrigin(viewDir, XYZ.Zero);
+            //    // 4. 在视图平面创建 SketchPlane 和两条辅助 ModelCurve
+            //    Plane plane = Plane.CreateByNormalAndOrigin(viewDir, activeView.Origin);
             //    SketchPlane skPlane = SketchPlane.Create(doc, plane);
-            //    ModelCurve mc1 = doc.Create.NewModelCurve(line1, skPlane);
-            //    ModelCurve mc2 = doc.Create.NewModelCurve(line2, skPlane);
-            //    // 3. 取两条线的“整线引用”
+            //    ModelCurve mc1 = doc.Create.NewModelCurve(auxLine1, skPlane);
+            //    ModelCurve mc2 = doc.Create.NewModelCurve(auxLine2, skPlane);
             //    Reference ref1 = mc1.GeometryCurve.Reference;
             //    Reference ref2 = mc2.GeometryCurve.Reference;
             //    if (ref1 == null || ref2 == null)
             //    {
-            //        TaskDialog.Show("错误", "无法获取模型线的有效引用。");
             //        tx.RollBack();
+            //        TaskDialog.Show("错误", "无法获取辅助模型线的有效引用。");
             //        return Result.Failed;
             //    }
+            //    // 5. 校验两条辅助线均与轴网平面投影平行
+            //    XYZ d1 = mc1.GeometryCurve.GetEndPoint(1)
+            //        .Subtract(mc1.GeometryCurve.GetEndPoint(0)).Normalize();
+            //    XYZ d2 = mc2.GeometryCurve.GetEndPoint(1)
+            //        .Subtract(mc2.GeometryCurve.GetEndPoint(0)).Normalize();
+            //    const double tol = 1e-6;
+            //    if (d1.CrossProduct(gridDir).GetLength() > tol ||
+            //        d2.CrossProduct(gridDir).GetLength() > tol)
+            //    {
+            //        tx.RollBack();
+            //        TaskDialog.Show("错误", "辅助线与轴网不平行，已取消标注。");
+            //        return Result.Failed;
+            //    }
+            //    // 第二条辅助线过垂足，而垂足在轴网投影线上，
+            //    // 故第二条辅助线与轴网在视图平面内重合；
+            //    // 两条辅助线平行，满足 NewDimension 的参照条件。
             //    ReferenceArray ra = new ReferenceArray();
             //    ra.Append(ref1);
             //    ra.Append(ref2);
-            //    // 4. 构造尺寸线：方向垂直于 lineDir，且位于视图平面内
-            //    XYZ dimDir = lineDir.CrossProduct(viewDir).Normalize();
-            //    // 取两线中点为尺寸线起点
-            //    XYZ midPoint = new XYZ(5, (yOffset1 + yOffset2) / 2, 0);
-            //    Line dimLine = Line.CreateUnbound(midPoint, dimDir);
-            //    // 5. 创建标注
-            //    Dimension dim = doc.Create.NewDimension(activeView, dimLine, ra);
+            //    if (ra.Size < 2)
+            //    {
+            //        tx.RollBack();
+            //        TaskDialog.Show("错误", "有效引用不足两个。");
+            //        return Result.Failed;
+            //    }
+            //    ElementId typeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
+            //    DimensionType dimType = doc.GetElement(typeId) as DimensionType;
+            //    Dimension dim;
+            //    if (dimType != null)
+            //        dim = doc.Create.NewDimension(activeView, dimLine, ra, dimType);
+            //    else
+            //        dim = doc.Create.NewDimension(activeView, dimLine, ra);
             //    tx.Commit();
-            //    TaskDialog.Show("成功", $"标注已创建，ID: {dim.Id}，值: {dim.Value}");
+            //    double mm = dim.Value.Value * 304.8;
+            //    TaskDialog.Show("成功", $"标注值：{mm:F1} mm");
             //}
+            ////例程结束
 
-            ////////1220 单标部分可行
+
             //Reference r1, r2;
             //try
             //{
@@ -367,24 +291,19 @@ namespace CreatePipe
             //    r2 = uiDoc.Selection.PickObject(ObjectType.Element, new GridFilter(), "选择轴线");
             //}
             //catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
+
             //FamilyInstance fi = doc.GetElement(r1.ElementId) as FamilyInstance;
             //Grid grid = doc.GetElement(r2.ElementId) as Grid;
             //if (fi == null || grid == null) return Result.Cancelled;
-            //LocationPoint lp = fi.Location as LocationPoint;
-            ////// 引用：族的中心(左/右)参照面 + 轴网引用
+            //// 引用：族的中心(左/右)参照面 + 轴网引用
             //IList<Reference> fiRefs = fi.GetReferences(FamilyInstanceReferenceType.CenterLeftRight);
             //Reference fiRef = (fiRefs != null && fiRefs.Count > 0) ? fiRefs[0] : new Reference(fi);
-            ////TaskDialog.Show("tt", fiRefs.Count.ToString());
-            ////改从get geometry取位置点的参考?
-
-
             //Reference gridRef = new Reference(grid);
-
             //ReferenceArray ra = new ReferenceArray();
             //ra.Append(fiRef);
             //ra.Append(gridRef);
-            //// 标注线 = 构件点 → 轴线垂足（垂直于轴线，即最短距离方向）
-
+            //// 标注线 = 构件点 → 轴线垂足（垂直于轴线，即最短距离方向） 
+            //LocationPoint lp = fi.Location as LocationPoint;
             //if (lp == null) { TaskDialog.Show("标注", "构件非点定位"); return Result.Failed; }
             //XYZ p = new XYZ(lp.Point.X, lp.Point.Y, 0);
             //IntersectionResult ir = grid.Curve.Project(p);
@@ -397,7 +316,7 @@ namespace CreatePipe
             //using (Transaction t = new Transaction(doc, "标注构件到轴线距离"))
             //{
             //    t.Start();
-            //    //Dimension dim = doc.Create.NewDimension(activeView, dimLine, ra);
+            //    //Dimension dim = doc.Create.NewDimension(activeView, dimLine, ra); 
             //    ElementId defaultDimTypeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
             //    DimensionType defaultDimType = doc.GetElement(defaultDimTypeId) as DimensionType;
             //    if (defaultDimType != null)
@@ -407,91 +326,6 @@ namespace CreatePipe
             //    t.Commit();
             //}
 
-            //以下不可用
-            //Reference ref1 = uiDoc.Selection.PickObject(ObjectType.Element, new GridFilter(), "请选择轴网");
-            //var grid = doc.GetElement(ref1) as Grid;
-            //Reference ref2 = uiDoc.Selection.PickObject(ObjectType.Element, new FamilyInstanceFilterClass(), "请选择实例");
-            //var familyInstance = doc.GetElement(ref2) as FamilyInstance;
-            //// 1. 取 Grid 的引用：直接用 Curve.Reference
-            //Reference gridRef = grid.Curve.Reference;
-            //// 2. 取 FamilyInstance 的引用：用中心参考面（左右/前后）
-            //Reference fiRef = familyInstance
-            //    .GetReferences(FamilyInstanceReferenceType.CenterLeftRight)
-            //    .FirstOrDefault();
-            //if (gridRef == null || fiRef == null) return Result.Failed;
-            //// 3. 组装 ReferenceArray
-            //ReferenceArray refArray = new ReferenceArray();
-            //refArray.Append(gridRef);
-            //refArray.Append(fiRef);
-
-            //// 4. 取构件定位点，Z 置 0，与轴网基准对齐
-            //if (familyInstance.Location is LocationPoint locPoint2)
-            //{
-            //    XYZ p = locPoint2.Point;
-            //    XYZ selPoint = new XYZ(p.X, p.Y, 0);
-            //    // 5. 将轴网线无界化，求 selPoint 在轴网上的投影点
-            //    Line gridLine = grid.Curve as Line;
-            //    gridLine.MakeUnbound();
-            //    XYZ projPoint = gridLine.Project(selPoint).XYZPoint;
-            //    // 6. 尺寸线方向 = 投影点 → 构件点，即法向；起点用 selPoint
-            //    XYZ dir = (projPoint - selPoint).Normalize();
-            //    Line dimLine = Line.CreateUnbound(selPoint, dir);
-            //    // 7. 创建标注
-            //    using (Transaction tx = new Transaction(doc, "标注轴网与构件"))
-            //    {
-            //        tx.Start();
-            //        doc.Create.NewDimension(doc.ActiveView, dimLine, refArray);
-            //        tx.Commit();
-            //    }
-            //}
-
-
-            //using (Transaction tx = new Transaction(doc, "标注轴网与构件"))
-            //{
-            //    tx.Start();
-            //    // 假设已在事务中，且 activeView 是支持线性标注的视图。
-            //    FamilyInstance fi = doc.GetElement(
-            //    uiDoc.Selection.PickObject(ObjectType.Element, new FamilyInstanceFilterClass(), "选择族实例")) as FamilyInstance;
-            //    Grid grid = doc.GetElement(
-            //        uiDoc.Selection.PickObject(ObjectType.Element, new GridFilter(), "请选择轴网")) as Grid;
-            //    if (fi == null || grid == null || !(fi.Location is LocationPoint loc) ||
-            //        !(grid.Curve is Line gridLine))
-            //    {
-            //        throw new InvalidOperationException("请选择有点定位的族实例和直线轴网。");
-            //    }
-            //    // 取得族实例的中心左右参考；若族未定义该参考，需改用族中可标注的几何 Reference。
-            //    IList<Reference> familyRefs =
-            //        fi.GetReferences(FamilyInstanceReferenceType.CenterLeftRight);
-
-            //    if (familyRefs == null || familyRefs.Count == 0)
-            //        throw new InvalidOperationException("族实例没有可用的中心参考。");
-
-            //    // 求族插入点到轴线的最近点，作为尺寸线经过点。
-            //    XYZ point = loc.Point;
-            //    XYZ projectedPoint = gridLine.Project(point)?.XYZPoint;
-            //    if (projectedPoint == null)
-            //        throw new InvalidOperationException("无法将族实例定位点投影到轴线。");
-            //    XYZ direction = projectedPoint - point;
-            //    if (direction.GetLength() < 1e-9)
-            //        throw new InvalidOperationException("族实例定位点位于轴线上，无法确定尺寸方向。");
-            //    //Line dimensionLine = Line.CreateUnbound(point, direction.Normalize());
-            //    ReferenceArray references = new ReferenceArray();
-            //    references.Append(grid.Curve.Reference);
-            //    references.Append(familyRefs[0]);
-            //    //加长尺寸线，并统一到构件所在 Z 平面，确保与两个引用都能关联
-            //    XYZ dimLineStart = new XYZ(point.X, point.Y, 0);
-            //    XYZ dimLineEnd = new XYZ(
-            //        point.X + direction.X * 100.0,
-            //        point.Y + direction.Y * 100.0,
-            //        0);
-            //    Line dimensionLine = Line.CreateUnbound(dimLineStart, dimLineEnd);
-            //    ElementId defaultDimTypeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
-            //    DimensionType defaultDimType = doc.GetElement(defaultDimTypeId) as DimensionType;
-            //    if (defaultDimType != null)
-            //        doc.Create.NewDimension(activeView, dimensionLine, references, defaultDimType);
-            //    //doc.Create.NewDimension(activeView, dimensionLine, references);
-            //    tx.Commit();
-            //}
 
             ////1220 轴网内item查询
             //try
@@ -832,7 +666,7 @@ namespace CreatePipe
 
 
 
-            ////1214 轴网标注
+            //////1214 轴网标注
             //// 仅允许在平面或天花板平面视图中执行
             //if (activeView.ViewType != ViewType.FloorPlan && activeView.ViewType != ViewType.CeilingPlan && activeView.ViewType != ViewType.EngineeringPlan)
             //{
@@ -846,134 +680,180 @@ namespace CreatePipe
             ////List<Grid> grids = selectedRefs.Select(r => doc.GetElement(r) as Grid).Where(g => g != null && g.Curve is Line).ToList();
             //////要先检验轴网之间全部平行，自动排除
 
-            //IList<Reference> selectedRefs = uiDoc.Selection.PickObjects(ObjectType.Element, new GridFilter(), "请框选需要标注的轴网（支持框选水平和竖直轴线）");
-            //if (selectedRefs == null || selectedRefs.Count < 2) return Result.Cancelled;
-            //// 保存有效直线轴网及对应的原始 Reference
-            //var straightGridRefs = new List<(Reference Ref, Grid Grid, Line Line)>();
-            //int nonStraightRefCount = 0;
-            //foreach (Reference reference in selectedRefs)
-            //{
-            //    Grid grid = doc.GetElement(reference) as Grid;
-            //    if (grid?.Curve is Line line)
-            //    {
-            //        straightGridRefs.Add((reference, grid, line));
-            //    }
-            //    else
-            //    {
-            //        // 包括无法解析为 Grid 的 Reference，以及圆弧等非直线轴网
-            //        nonStraightRefCount++;
-            //    }
-            //}
-            //if (straightGridRefs.Count == 0)
-            //{
-            //    TaskDialog.Show("轴网筛选结果", $"未找到可用于标注的直线轴网。\n排除非直线或无效轴网：{nonStraightRefCount} 个。");
-            //    return Result.Cancelled;
-            //}
-            //// 找出与其他直线平行数量最多的基准线。
-            //// 与基准线方向平行的轴网组成保留组。
-            //// 数量相同时保留 selectedRefs 中较早出现的基准线对应组。
-            //List<(Reference Ref, Grid Grid, Line Line)> retainedGridRefs = null;
-            //int maxParallelCount = 0;
-            //foreach (var candidate in straightGridRefs)
-            //{
-            //    var parallelGroup = straightGridRefs.Where(item => candidate.Line.IsParallelTo(item.Line)).ToList();
-            //    if (parallelGroup.Count > maxParallelCount)
-            //    {
-            //        maxParallelCount = parallelGroup.Count;
-            //        retainedGridRefs = parallelGroup;
-            //    }
-            //}
-            //// 直线中未进入保留平行组的数量
-            //int nonParallelRefCount = straightGridRefs.Count - retainedGridRefs.Count;
-            //// 使用筛选后的轴网和 Reference 继续后续标注逻辑
-            //List<Grid> grids = retainedGridRefs.Select(item => item.Grid).ToList();
-            //List<Reference> refsForDimension = retainedGridRefs.Select(item => item.Ref).ToList();
-            //// 例如，后续构造尺寸引用时使用 refsForDimension，
+            //补充当前视图平面参数与投影表达式
+            XYZ viewNormal = activeView.ViewDirection.Normalize();
+            XYZ viewUp = activeView.UpDirection.Normalize();
+            XYZ viewOrigin = activeView.Origin;
+            //选择待标轴线
+            IList<Reference> selectedRefs = uiDoc.Selection.PickObjects(ObjectType.Element, new GridFilter(), "请框选需要标注的轴网（支持框选水平和竖直轴线）");
+            if (selectedRefs == null || selectedRefs.Count < 2) return Result.Cancelled;
+            // 保存有效直线轴网及对应的原始 Reference
+            var straightGridRefs = new List<(Reference Ref, Grid Grid, Line Line)>();
+            int nonStraightRefCount = 0;
+            foreach (Reference reference in selectedRefs)
+            {
+                Grid grid = doc.GetElement(reference) as Grid;
+                Line rawLine = grid?.Curve as Line;
+                if (grid == null || rawLine == null)
+                {
+                    nonStraightRefCount++;
+                    continue;
+                }
+                XYZ a = rawLine.GetEndPoint(0);
+                XYZ b = rawLine.GetEndPoint(1);
+                XYZ a2 = a - viewNormal * (a - viewOrigin).DotProduct(viewNormal);
+                XYZ b2 = b - viewNormal * (b - viewOrigin).DotProduct(viewNormal);
+                XYZ delta = b2 - a2;
+                Line viewLine;
+                if (delta.GetLength() > 1e-6)
+                {
+                    // 平面视图，或立剖面中投影为线的轴网
+                    XYZ dir = delta.Normalize();
+                    XYZ start = a2 - dir * 1.0;
+                    XYZ end = a2 + dir * 1.0;
+                    viewLine = Line.CreateBound(start, end);
+                }
+                else
+                {
+                    // 立剖面中垂直视线、在视图中显示为竖向的轴网
+                    XYZ upOnView = viewUp - viewNormal * viewUp.DotProduct(viewNormal);
+                    if (upOnView.GetLength() < 1e-6)
+                    {
+                        nonStraightRefCount++;
+                        continue;
+                    }
+                    upOnView = upOnView.Normalize();
+                    viewLine = Line.CreateBound(a2 - upOnView * 1.0, a2 + upOnView * 1.0);
+                }
+                straightGridRefs.Add((reference, grid, viewLine));
+            }
+            if (straightGridRefs.Count == 0)
+            {
+                TaskDialog.Show("轴网筛选结果", $"未找到可用于标注的直线轴网。\n排除非直线或无效轴网：{nonStraightRefCount} 个。");
+                return Result.Cancelled;
+            }
+            // 找出与其他直线平行数量最多的基准线。
+            // 与基准线方向平行的轴网组成保留组。
+            // 数量相同时保留 selectedRefs 中较早出现的基准线对应组。
+            List<(Reference Ref, Grid Grid, Line Line)> retainedGridRefs = null;
+            int maxParallelCount = 0;
+            foreach (var candidate in straightGridRefs)
+            {
+                var parallelGroup = straightGridRefs.Where(item => candidate.Line.IsParallelTo(item.Line)).ToList();
+                if (parallelGroup.Count > maxParallelCount)
+                {
+                    maxParallelCount = parallelGroup.Count;
+                    retainedGridRefs = parallelGroup;
+                }
+            }
+            // 直线中未进入保留平行组的数量
+            int nonParallelRefCount = straightGridRefs.Count - retainedGridRefs.Count;
+            // 使用筛选后的轴网和 Reference 继续后续标注逻辑
+            List<Grid> grids = retainedGridRefs.Select(item => item.Grid).ToList();
+            List<Reference> refsForDimension = retainedGridRefs.Select(item => item.Ref).ToList();
+            //标注引用集合
+            ReferenceArray referenceArray1 = new ReferenceArray();
+            foreach (var g in refsForDimension)
+            {
+                Grid grid = doc.GetElement(g) as Grid;
+                if (grid != null && grid.Curve is Line)
+                {
+                    referenceArray1.Append(g);
+                }
+            }
+            // 获取线性尺寸标注的默认类型ID
+            ElementId defaultDimTypeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
+            DimensionType dimType = doc.GetElement(defaultDimTypeId) as DimensionType;
+            XYZ selPoint;
+            using (Transaction t = new Transaction(doc, "临时设置工作平面"))
+            {
+                t.Start();
+                // 根据当前视图的视图方向与原点，创建一个与视图平面一致的工作平面
+                Plane plane = Plane.CreateByNormalAndOrigin(activeView.ViewDirection, activeView.Origin);
+                SketchPlane sp = SketchPlane.Create(doc, plane);
+                // 将临时工作平面设为当前视图的活动工作平面
+                activeView.SketchPlane = sp;
+                //// 显示活动工作平面（可选，但有助于用户理解拾取平面）
+                //activeView.ShowActiveWorkPlane();
+                // 提交事务，确保工作平面生效后再进行 UI 拾取
+                t.Commit();
+                // 此时再拾取点，就不会再报 no work plane set
+                selPoint = uiDoc.Selection.PickPoint(ObjectSnapTypes.None, "选择尺寸放置点");
+                ////ds
+                Line tempLine = retainedGridRefs.First().Line;
+                XYZ gridDir = tempLine.Direction.Normalize();
+                selPoint = selPoint - viewNormal * (selPoint - viewOrigin).DotProduct(viewNormal);
+                XYZ direction = gridDir.CrossProduct(viewNormal).Normalize();
+                Line dimLine = Line.CreateUnbound(selPoint, direction);
+                // 找出间距最大的两根平行轴网，作为总尺寸的两端引用
+                var _List = new List<Reference>();
+                if (retainedGridRefs.Count >= 2)
+                {
+                    double maxDistance = -1.0;
+                    Reference farthestRef1 = null;
+                    Reference farthestRef2 = null;
+                    XYZ viewNormalLocal = activeView.ViewDirection.Normalize();
+                    for (int i = 0; i < retainedGridRefs.Count - 1; i++)
+                    {
+                        Line line1 = retainedGridRefs[i].Line;
+                        if (line1 == null) continue;
+                        XYZ direction2 = line1.Direction;
+                        if (direction2 == null || direction2.GetLength() < 1e-9) continue;
+                        direction2 = direction2.Normalize();
+                        // 视图平面内垂直于轴线方向的单位向量
+                        XYZ perp = direction2.CrossProduct(viewNormalLocal);
+                        if (perp.GetLength() < 1e-9) continue;
+                        perp = perp.Normalize();
+                        XYZ p1 = line1.Origin;
+                        for (int j = i + 1; j < retainedGridRefs.Count; j++)
+                        {
+                            Line line2 = retainedGridRefs[j].Line;
+                            if (line2 == null) continue;
+                            XYZ p2 = line2.Origin;
+                            XYZ betweenOrigins = p2 - p1;
+                            // 在视图平面内取垂直于轴线方向的投影长度，作为两平行轴网间距
+                            double distance = Math.Abs(betweenOrigins.DotProduct(perp));
+                            if (distance > maxDistance)
+                            {
+                                maxDistance = distance;
+                                farthestRef1 = retainedGridRefs[i].Ref;
+                                farthestRef2 = retainedGridRefs[j].Ref;
+                            }
+                        }
+                    }
+                    if (farthestRef1 != null && farthestRef2 != null)
+                    {
+                        _List.Add(farthestRef1);
+                        _List.Add(farthestRef2);
+                    }
+                }
+                var totalRefs = new ReferenceArray();
+                if (_List.Count == 2)
+                {
+                    totalRefs.Append(_List[0]);
+                    totalRefs.Append(_List[1]);
+                }
+                // 单位：毫米。正负号控制偏移到轴网方向的哪一侧
+                double totalOffsetMm = 600.0;
+                double totalOffset = totalOffsetMm / 304.8;
+                // 轴网方向，作为尺寸线的平移方向
+                XYZ gridDirection = tempLine.Direction.Normalize();
+                // 可通过正负号调整总尺寸线位置
+                Line totalDimensionLine = Line.CreateUnbound(selPoint + gridDirection * totalOffset, direction);
+                // 拾取完成后，删除临时工作平面
+                using (Transaction t2 = new Transaction(doc, "平行轴线双道尺寸标注"))
+                {
+                    t2.Start();
+                    doc.Create.NewDimension(activeView, dimLine, referenceArray1, dimType);
+                    // 在此处使用对应的尺寸线创建总尺寸
+                    doc.Create.NewDimension(activeView, totalDimensionLine, totalRefs, dimType);
+                    doc.Delete(sp.Id);
+                    t2.Commit();
+                }
+            }
 
-            ////标注放置点设置为无捕捉，选择放置点
-            //XYZ selPoint = uiDoc.Selection.PickPoint(ObjectSnapTypes.None, "选择尺寸放置点");
-            ////标注引用集合
-            //ReferenceArray referenceArray1 = new ReferenceArray();
-            //foreach (var g in refsForDimension)
-            //{
-            //    Grid grid = doc.GetElement(g) as Grid;
-            //    if (grid != null && grid.Curve is Line)
-            //    {
-            //        referenceArray1.Append(g);
-            //    }
-            //}
-            ////取任意轴网定位线，拾取点作垂涎，以此为尺寸标注线
-            //Grid tmpGrid = doc.GetElement(refsForDimension.FirstOrDefault()) as Grid;
-            //Line tempLine = tmpGrid.Curve as Line;
-            ////无限延长线保证放置点投影到线上
-            //tempLine.MakeUnbound();
-            ////点Z值坐标调0，轴网基准在0
-            //selPoint = new XYZ(selPoint.X, selPoint.Y, 0);
-            ////取投影点
-            //XYZ targetPoint = tempLine.Project(selPoint).XYZPoint;
-            ////两点确定方向向量，转为单位向量
-            //XYZ direction = (targetPoint - selPoint).Normalize();
-            ////创建标注线
-            //Line dimLine = Line.CreateUnbound(selPoint, direction);
-            ////DimensionType dimType = new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).FirstOrDefault() as DimensionType;
-            //// 获取线性尺寸标注的默认类型ID
-            //ElementId defaultDimTypeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
-            //DimensionType dimType = doc.GetElement(defaultDimTypeId) as DimensionType;
-
-            //// 找出间距最大的两根平行轴网，作为总尺寸的两端引用
-            //var _List = new List<Reference>();
-            //if (retainedGridRefs.Count >= 2)
-            //{
-            //    double maxDistance = -1.0;
-            //    Reference farthestRef1 = null;
-            //    Reference farthestRef2 = null;
-            //    for (int i = 0; i < retainedGridRefs.Count - 1; i++)
-            //    {
-            //        Line line1 = retainedGridRefs[i].Line;
-            //        XYZ direction2 = line1.Direction.Normalize();
-            //        for (int j = i + 1; j < retainedGridRefs.Count; j++)
-            //        {
-            //            Line line2 = retainedGridRefs[j].Line;
-            //            // 平行线间距：将两线起点连线投影到垂直于轴线方向的方向上
-            //            XYZ betweenOrigins = line2.Origin - line1.Origin;
-            //            double distance = betweenOrigins.CrossProduct(direction2).GetLength();
-            //            if (distance > maxDistance)
-            //            {
-            //                maxDistance = distance;
-            //                farthestRef1 = retainedGridRefs[i].Ref;
-            //                farthestRef2 = retainedGridRefs[j].Ref;
-            //            }
-            //        }
-            //    }
-            //    if (farthestRef1 != null && farthestRef2 != null)
-            //    {
-            //        _List.Add(farthestRef1);
-            //        _List.Add(farthestRef2);
-            //    }
-            //}
-            //var totalRefs = new ReferenceArray();
-            //if (_List.Count == 2)
-            //{
-            //    totalRefs.Append(_List[0]);
-            //    totalRefs.Append(_List[1]);
-            //}
-            //// 单位：毫米。正负号控制偏移到轴网方向的哪一侧
-            //double totalOffsetMm = 600.0;
-            //double totalOffset = totalOffsetMm / 304.8;
-            //// 轴网方向，作为尺寸线的平移方向
-            //XYZ gridDirection = tempLine.Direction.Normalize();
-            //// 可通过正负号调整总尺寸线位置
-            //Line totalDimensionLine = Line.CreateUnbound(selPoint + gridDirection * totalOffset, direction);
-            //using (Transaction tx = new Transaction(doc, "平行轴线双道尺寸标注"))
-            //{
-            //    tx.Start();
-            //    doc.Create.NewDimension(activeView, dimLine, referenceArray1, dimType);
-            //    // 在此处使用对应的尺寸线创建总尺寸
-            //    doc.Create.NewDimension(activeView, totalDimensionLine, totalRefs, dimType);
-            //    tx.Commit();
-            //}
             //////结束报告直线操作
-            ////TaskDialog.Show("轴网筛选结果", $"已标注平行轴网：{retainedGridRefs.Count} 个\n" + $"排除非直线或无效轴网：{nonStraightRefCount} 个\n" + $"排除非平行轴网：{nonParallelRefCount} 个");
+            TaskDialog.Show("轴网筛选结果", $"已标注平行轴网：{retainedGridRefs.Count} 个\n" + $"排除非直线或无效轴网：{nonStraightRefCount} 个\n" + $"排除非平行轴网：{nonParallelRefCount} 个");
             ////结束报告并尝试顺序改名
             //TaskDialog taskDialog = new TaskDialog("轴网标注结果");
             //taskDialog.MainContent = $"已标注平行轴网：{retainedGridRefs.Count} 个\n" + $"排除非直线或无效轴网：{nonStraightRefCount} 个\n" + $"排除非平行轴网：{nonParallelRefCount} 个";

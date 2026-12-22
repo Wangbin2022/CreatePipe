@@ -6,6 +6,9 @@
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
+using Autodesk.Revit.UI.Selection;
+using CreatePipe.filter;
+using System.Collections.Generic;
 
 namespace CreatePipe
 {
@@ -19,6 +22,22 @@ namespace CreatePipe
             Autodesk.Revit.DB.Document doc = uiDoc.Document;
             Autodesk.Revit.DB.View activeView = uiDoc.ActiveView;
             UIApplication uiApp = commandData.Application;
+
+            IList<Reference> selectedRefs = uiDoc.Selection.PickObjects(ObjectType.Element, new GridFilter(), "请框选需要标注的轴网（仅支持框选水平和竖直直线轴线）");
+            if (selectedRefs == null || selectedRefs.Count < 2) return Result.Cancelled;
+            var straightGridRefs = new List<(Reference Ref, Grid Grid, Line Line)>();
+            foreach (Reference reference in selectedRefs)
+            {
+                Grid grid = doc.GetElement(reference) as Grid;
+                if (grid?.Curve is Line line)
+                {
+                    straightGridRefs.Add((reference, grid, line));
+                }
+                else
+                { 
+                }
+            }
+            TaskDialog.Show("tt", straightGridRefs.Count.ToString());
 
             //        //////0507 官方代码测试
             //        //UIAPI详细说明，新增选项等

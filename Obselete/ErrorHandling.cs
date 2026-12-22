@@ -1,12 +1,4 @@
-﻿using Autodesk.Revit.Attributes;
-using Autodesk.Revit.DB;
-using Autodesk.Revit.UI;
-using CreatePipe.Utils;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-//service.Update(++index, id.Value.ToString());
+﻿//service.Update(++index, id.Value.ToString());
 //set => SetProperty(ref _maximum, value);
 
 namespace CreatePipe

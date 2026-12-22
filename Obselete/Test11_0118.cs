@@ -1,16 +1,4 @@
-﻿using Autodesk.Revit.Attributes;
-using Autodesk.Revit.DB;
-using Autodesk.Revit.UI;
-using Autodesk.Revit.UI.Selection;
-using CreatePipe.filter;
-using CreatePipe.Utils;
-using System;
-using System.Collections.Generic;
-using System.Data;
-using System.Linq;
-using Document = Autodesk.Revit.DB.Document;
-
-//service.Update(++index, id.Value.ToString());
+﻿//service.Update(++index, id.Value.ToString());
 //set => SetProperty(ref _maximum, value);
 
 namespace CreatePipe
@@ -800,7 +788,7 @@ namespace CreatePipe
     //        ////    message = ex.Message;
     //        ////    return Result.Failed;
     //        ////}
-      
+
     //        ////////1003 SplitElementsCommand 变形缝、后浇带打断板、梁 遗留考虑问题较多，板边界，连线方向等等
     //        ////0704 切割楼板应参考官方示例 暂缓
     //        ////0425 参照平面切割测试

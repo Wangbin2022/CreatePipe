@@ -1,15 +1,4 @@
-﻿using Autodesk.Revit.Attributes;
-using Autodesk.Revit.DB;
-using Autodesk.Revit.UI;
-using Autodesk.Revit.UI.Selection;
-using CreatePipe.filter;
-using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
-using System.Text;
-
-namespace CreatePipe
+﻿namespace CreatePipe
 {
     //[Transaction(TransactionMode.Manual)]
     //internal class ExportParameters : IExternalCommand
