@@ -23,21 +23,907 @@ namespace CreatePipe
             Autodesk.Revit.DB.View activeView = uiDoc.ActiveView;
             UIApplication uiApp = commandData.Application;
 
-            IList<Reference> selectedRefs = uiDoc.Selection.PickObjects(ObjectType.Element, new GridFilter(), "请框选需要标注的轴网（仅支持框选水平和竖直直线轴线）");
-            if (selectedRefs == null || selectedRefs.Count < 2) return Result.Cancelled;
-            var straightGridRefs = new List<(Reference Ref, Grid Grid, Line Line)>();
-            foreach (Reference reference in selectedRefs)
-            {
-                Grid grid = doc.GetElement(reference) as Grid;
-                if (grid?.Curve is Line line)
-                {
-                    straightGridRefs.Add((reference, grid, line));
-                }
-                else
-                { 
-                }
-            }
-            TaskDialog.Show("tt", straightGridRefs.Count.ToString());
+            //1222 临时放
+            ////1221 改两点标注思路.OK
+            //// 1. 只在平面视图执行
+            //if (!(activeView is ViewPlan))
+            //{
+            //    TaskDialog.Show("提示", "请在平面视图中执行。");
+            //    return Result.Cancelled;
+            //}
+            //Reference r1, r2;
+            //try
+            //{
+            //    r1 = uiDoc.Selection.PickObject(ObjectType.Element, "选择族实例");
+            //    r2 = uiDoc.Selection.PickObject(ObjectType.Element, "选择轴网");
+            //}
+            //catch (Autodesk.Revit.Exceptions.OperationCanceledException)
+            //{
+            //    return Result.Cancelled;
+            //}
+            //FamilyInstance fi = doc.GetElement(r1.ElementId) as FamilyInstance;
+            //Grid grid = doc.GetElement(r2.ElementId) as Grid;
+            //if (fi == null || grid == null)
+            //{
+            //    TaskDialog.Show("错误", "请选择一个族实例和一根轴网。");
+            //    return Result.Failed;
+            //}
+            //Line gridCurve = grid.Curve as Line;
+            //if (gridCurve == null)
+            //{
+            //    TaskDialog.Show("错误", "仅支持直线轴网。");
+            //    return Result.Failed;
+            //}
+            //// 2. 取族实例中心点
+            //XYZ center;
+            //if (fi.Location is LocationPoint lp)
+            //{
+            //    center = lp.Point;
+            //}
+            //else if (fi.Location is LocationCurve lc)
+            //{
+            //    center = lc.Curve.Evaluate(0.5, true);
+            //}
+            //else
+            //{
+            //    BoundingBoxXYZ bb = fi.get_BoundingBox(activeView);
+            //    if (bb == null)
+            //    {
+            //        TaskDialog.Show("错误", "无法获取族实例中心点。");
+            //        return Result.Failed;
+            //    }
+            //    center = bb.Min.Add(bb.Max).Multiply(0.5);
+            //}
+            //XYZ viewDir = activeView.ViewDirection.Normalize();
+            //// 把点投影到当前平面视图的视图平面
+            //XYZ center2d = center.Subtract(
+            //    viewDir.Multiply(center.Subtract(activeView.Origin).DotProduct(viewDir)));
+            //XYZ g0 = gridCurve.GetEndPoint(0);
+            //XYZ g1 = gridCurve.GetEndPoint(1);
+            //g0 = g0.Subtract(viewDir.Multiply(g0.Subtract(activeView.Origin).DotProduct(viewDir)));
+            //g1 = g1.Subtract(viewDir.Multiply(g1.Subtract(activeView.Origin).DotProduct(viewDir)));
+            //XYZ gridDir = g1.Subtract(g0).Normalize();
+            //if (gridDir.GetLength() < 1e-6)
+            //{
+            //    TaskDialog.Show("错误", "轴网在当前视图平面内投影长度为零。");
+            //    return Result.Failed;
+            //}
+            //// 3. center 投影到轴网投影直线，得到垂足
+            //double t = center2d.Subtract(g0).DotProduct(gridDir);
+            //XYZ foot = g0.Add(gridDir.Multiply(t));
+            //double distance = center2d.DistanceTo(foot);
+            //if (distance < 1e-6)
+            //{
+            //    TaskDialog.Show("提示", "族实例中心已在轴线上，距离为 0。");
+            //    return Result.Failed;
+            //}
+            //// 尺寸线方向：中心点 -> 垂足，垂直于轴网且在视图平面内
+            //XYZ dimDir = foot.Subtract(center2d).Normalize();
+            //// 两条辅助线：均平行于轴网，一条过中心点，一条过垂足
+            //double ext = 1.0; // 辅助线半长，英尺，约 304.8 mm，可按需要调整
+            //Line auxLine1 = Line.CreateBound(
+            //    center2d.Subtract(gridDir.Multiply(ext)),
+            //    center2d.Add(gridDir.Multiply(ext)));
+            //Line auxLine2 = Line.CreateBound(
+            //    foot.Subtract(gridDir.Multiply(ext)),
+            //    foot.Add(gridDir.Multiply(ext)));
+            //// 尺寸线通过中心点和垂足
+            //Line dimLine = Line.CreateUnbound(center2d, dimDir);
+            //using (Transaction tx = new Transaction(doc, "标注族实例中心到轴网距离"))
+            //{
+            //    tx.Start();
+            //    // 4. 在视图平面创建 SketchPlane 和两条辅助 ModelCurve
+            //    Plane plane = Plane.CreateByNormalAndOrigin(viewDir, activeView.Origin);
+            //    SketchPlane skPlane = SketchPlane.Create(doc, plane);
+            //    ModelCurve mc1 = doc.Create.NewModelCurve(auxLine1, skPlane);
+            //    ModelCurve mc2 = doc.Create.NewModelCurve(auxLine2, skPlane);
+            //    Reference ref1 = mc1.GeometryCurve.Reference;
+            //    Reference ref2 = mc2.GeometryCurve.Reference;
+            //    if (ref1 == null || ref2 == null)
+            //    {
+            //        tx.RollBack();
+            //        TaskDialog.Show("错误", "无法获取辅助模型线的有效引用。");
+            //        return Result.Failed;
+            //    }
+            //    // 5. 校验两条辅助线均与轴网平面投影平行
+            //    XYZ d1 = mc1.GeometryCurve.GetEndPoint(1)
+            //        .Subtract(mc1.GeometryCurve.GetEndPoint(0)).Normalize();
+            //    XYZ d2 = mc2.GeometryCurve.GetEndPoint(1)
+            //        .Subtract(mc2.GeometryCurve.GetEndPoint(0)).Normalize();
+            //    const double tol = 1e-6;
+            //    if (d1.CrossProduct(gridDir).GetLength() > tol ||
+            //        d2.CrossProduct(gridDir).GetLength() > tol)
+            //    {
+            //        tx.RollBack();
+            //        TaskDialog.Show("错误", "辅助线与轴网不平行，已取消标注。");
+            //        return Result.Failed;
+            //    }
+            //    // 第二条辅助线过垂足，而垂足在轴网投影线上，
+            //    // 故第二条辅助线与轴网在视图平面内重合；
+            //    // 两条辅助线平行，满足 NewDimension 的参照条件。
+            //    ReferenceArray ra = new ReferenceArray();
+            //    ra.Append(ref1);
+            //    ra.Append(ref2);
+            //    if (ra.Size < 2)
+            //    {
+            //        tx.RollBack();
+            //        TaskDialog.Show("错误", "有效引用不足两个。");
+            //        return Result.Failed;
+            //    }
+            //    ElementId typeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
+            //    DimensionType dimType = doc.GetElement(typeId) as DimensionType;
+            //    Dimension dim;
+            //    if (dimType != null)
+            //        dim = doc.Create.NewDimension(activeView, dimLine, ra, dimType);
+            //    else
+            //        dim = doc.Create.NewDimension(activeView, dimLine, ra);
+            //    tx.Commit();
+            //    double mm = dim.Value.Value * 304.8;
+            //    TaskDialog.Show("成功", $"标注值：{mm:F1} mm");
+            //}
+            ////例程结束
+
+
+            //Reference r1, r2;
+            //try
+            //{
+            //    r1 = uiDoc.Selection.PickObject(ObjectType.Element, new FamilyInstanceFilterClass(), "选择构件");
+            //    r2 = uiDoc.Selection.PickObject(ObjectType.Element, new GridFilter(), "选择轴线");
+            //}
+            //catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
+
+            //FamilyInstance fi = doc.GetElement(r1.ElementId) as FamilyInstance;
+            //Grid grid = doc.GetElement(r2.ElementId) as Grid;
+            //if (fi == null || grid == null) return Result.Cancelled;
+            //// 引用：族的中心(左/右)参照面 + 轴网引用
+            //IList<Reference> fiRefs = fi.GetReferences(FamilyInstanceReferenceType.CenterLeftRight);
+            //Reference fiRef = (fiRefs != null && fiRefs.Count > 0) ? fiRefs[0] : new Reference(fi);
+            //Reference gridRef = new Reference(grid);
+            //ReferenceArray ra = new ReferenceArray();
+            //ra.Append(fiRef);
+            //ra.Append(gridRef);
+            //// 标注线 = 构件点 → 轴线垂足（垂直于轴线，即最短距离方向） 
+            //LocationPoint lp = fi.Location as LocationPoint;
+            //if (lp == null) { TaskDialog.Show("标注", "构件非点定位"); return Result.Failed; }
+            //XYZ p = new XYZ(lp.Point.X, lp.Point.Y, 0);
+            //IntersectionResult ir = grid.Curve.Project(p);
+            //if (ir == null) { TaskDialog.Show("标注", "无法投影到轴线"); return Result.Failed; }
+            //XYZ foot = ir.XYZPoint;
+            //XYZ q = new XYZ(foot.X, foot.Y, 0);
+            //if (p.DistanceTo(q) < 1e-6)
+            //{ TaskDialog.Show("标注", "构件已在轴线上，距离为 0"); return Result.Failed; }
+            //Line dimLine = Line.CreateBound(p, q);
+            //using (Transaction t = new Transaction(doc, "标注构件到轴线距离"))
+            //{
+            //    t.Start();
+            //    //Dimension dim = doc.Create.NewDimension(activeView, dimLine, ra); 
+            //    ElementId defaultDimTypeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
+            //    DimensionType defaultDimType = doc.GetElement(defaultDimTypeId) as DimensionType;
+            //    if (defaultDimType != null)
+            //        doc.Create.NewDimension(doc.ActiveView, dimLine, ra, defaultDimType);
+            //    else
+            //        doc.Create.NewDimension(doc.ActiveView, dimLine, ra);
+            //    t.Commit();
+            //}
+
+            ////1220 轴网内item查询
+            //try
+            //{
+            //    IList<Reference> references = uiDoc.Selection.PickObjects(ObjectType.Element, new GridFilter(), "请选择要清理轴号的多个轴网");
+            //    if (references == null || references.Count != 2) return Result.Cancelled;
+            //    var straightGridRefs = new List<(Reference Ref, Grid Grid, Line Line)>();
+            //    foreach (Reference reference in references)
+            //    {
+            //        Grid grid = doc.GetElement(reference) as Grid;
+            //        if (grid?.Curve is Line line)
+            //        {
+            //            straightGridRefs.Add((reference, grid, line));
+            //        }
+            //        else
+            //        {
+            //            return Result.Failed;
+            //        }
+            //    }
+            //    List<(Reference Ref, Grid Grid, Line Line)> retainedGridRefs = null;
+            //    int maxParallelCount = 0;
+            //    foreach (var candidate in straightGridRefs)
+            //    {
+            //        var parallelGroup = straightGridRefs.Where(item => candidate.Line.IsParallelTo(item.Line)).ToList();
+            //        if (parallelGroup.Count > maxParallelCount)
+            //        {
+            //            maxParallelCount = parallelGroup.Count;
+            //            retainedGridRefs = parallelGroup;
+            //        }
+            //    }
+            //    //TaskDialog.Show("tt", maxParallelCount.ToString());
+            //    Grid grid1 = doc.GetElement(retainedGridRefs.FirstOrDefault().Ref) as Grid;
+            //    Grid grid2 = doc.GetElement(retainedGridRefs.Last().Ref) as Grid;
+            //    Line line1 = grid1.Curve as Line;
+            //    Line line2 = grid2.Curve as Line;
+            //    if (line1 == null || line2 == null)
+            //    {
+            //        TaskDialog.Show("错误", "暂仅支持直线轴线！");
+            //        return Result.Failed;
+            //    }
+            //    // 2. 验证平行性 (忽略Z轴差异)
+            //    XYZ dir1 = new XYZ(line1.Direction.X, line1.Direction.Y, 0).Normalize();
+            //    XYZ dir2 = new XYZ(line2.Direction.X, line2.Direction.Y, 0).Normalize();
+            //    // 叉积接近0即为平行
+            //    if (Math.Abs(dir1.CrossProduct(dir2).Z) > 1e-4)
+            //    {
+            //        TaskDialog.Show("错误", "所选的两条轴线不平行，请重新选择！");
+            //        return Result.Failed;
+            //    }
+            //    // 3. 构建法向量并计算两根轴线在一维轴上的投影
+            //    // 法向量 Normal = (-dir.Y, dir.X, 0)
+            //    XYZ normal = new XYZ(-dir1.Y, dir1.X, 0).Normalize();
+            //    XYZ p1 = line1.GetEndPoint(0);
+            //    XYZ p2 = line2.GetEndPoint(0);
+            //    double d1 = DotProduct2D(p1, normal);
+            //    double d2 = DotProduct2D(p2, normal);
+            //    double minD = Math.Min(d1, d2);
+            //    double maxD = Math.Max(d1, d2);
+            //    // 4. 收集当前视图或模型中的物理构件
+            //    FilteredElementCollector collector = new FilteredElementCollector(doc, doc.ActiveView.Id);
+            //    IList<Element> allElements = collector
+            //        .WhereElementIsNotElementType()
+            //        .Where(e => e.Category != null && e.Category.CategoryType == CategoryType.Model &&
+            //        e.Location != null && !(e is Grid) && !(e is Level))
+            //        .ToList();
+            //    List<QueryResult> results = new List<QueryResult>();
+            //    // 4. 开始事务生成尺寸标注
+            //    using (Transaction trans = new Transaction(doc, "自动生成轴线间距标注"))
+            //    {
+            //        trans.Start();
+            //        // 5. 遍历构件，提取点并做区间判定
+            //        foreach (Element elem in allElements)
+            //        {
+            //            // 排除轴线本身
+            //            if (elem.Id == grid1.Id || elem.Id == grid2.Id) continue;
+            //            XYZ elementPoint = null;
+            //            // A. 可载入族（通常基于点）
+            //            if (elem.Location is LocationPoint locPoint)
+            //            {
+            //                elementPoint = locPoint.Point;
+            //            }
+            //            // B. 系统族（通常基于线）
+            //            else if (elem.Location is LocationCurve locCurve)
+            //            {
+            //                if (locCurve.Curve is Line elemLine)
+            //                {
+            //                    XYZ elemDir = new XYZ(elemLine.Direction.X, elemLine.Direction.Y, 0).Normalize();
+            //                    // 判断系统族构件是否与轴线平行
+            //                    if (Math.Abs(elemDir.CrossProduct(dir1).Z) < 1e-4)
+            //                    {
+            //                        // 平行则取其中点（或线上任意点）判定位置
+            //                        elementPoint = elemLine.Evaluate(0.5, true);
+            //                    }
+            //                }
+            //            }
+            //            if (elementPoint == null) continue;
+            //            // 投影构件点到法向量
+            //            double dElem = DotProduct2D(elementPoint, normal);
+            //            // 判断是否在两条轴线之间 (考虑浮点精度微小容差)
+            //            double tolerance = 1e-5;
+            //            if (dElem >= (minD - tolerance) && dElem <= (maxD + tolerance))
+            //            {
+            //                // 计算到两条轴线的水平垂直距离（一维投影绝对值差）
+            //                double dist1 = Math.Abs(dElem - d1);
+            //                double dist2 = Math.Abs(dElem - d2);
+            //                // 转换英尺为毫米展示
+            //                double dist1_mm = UnitUtils.ConvertFromInternalUnits(dist1, UnitTypeId.Millimeters);
+            //                double dist2_mm = UnitUtils.ConvertFromInternalUnits(dist2, UnitTypeId.Millimeters);
+            //                string closerGridName = dist1 < dist2 ? grid1.Name : grid2.Name;
+            //                results.Add(new QueryResult
+            //                {
+            //                    ElementId = elem.Id,
+            //                    CategoryName = elem.Category.Name,
+            //                    DistToGrid1_mm = dist1_mm,
+            //                    DistToGrid2_mm = dist2_mm,
+            //                    CloserGridName = closerGridName
+            //                });
+            //                //// 获取轴线本身的标注引用（Reference）
+            //                //Reference grid1Ref = GetGridReference(grid1, activeView);
+            //                //Reference grid2Ref = GetGridReference(grid2, activeView);
+            //                //// 选择最近的轴线及引用
+            //                //Reference targetGridRef = dist1 < dist2 ? grid1Ref : grid2Ref;
+            //                ////Reference elemRef = null;
+            //                ////// A. 可载入族（停车场、风口、柱等）
+            //                ////if (elem is FamilyInstance fi)
+            //                ////{
+            //                ////    if (fi.Location is LocationPoint locPoint2)
+            //                ////    {
+            //                ////        elementPoint = locPoint2.Point;
+            //                ////        elemRef = GetParallelFamilyReference(fi, dir1);
+            //                ////    }
+            //                ////}
+            //                ////// B. 线性系统族（墙等）
+            //                ////else if (elem.Location is LocationCurve locCurve && locCurve.Curve is Line elemLine)
+            //                ////{
+            //                ////    XYZ elemDir = new XYZ(elemLine.Direction.X, elemLine.Direction.Y, 0).Normalize();
+            //                ////    if (Math.Abs(elemDir.CrossProduct(dir1).Z) < 1e-4) // 平行
+            //                ////    {
+            //                ////        elementPoint = elemLine.Evaluate(0.5, true);
+            //                ////        elemRef = locCurve.Curve.Reference;
+            //                ////    }
+            //                ////}
+            //                ////// 关键：任一引用为空或同一元素，直接跳过，避免 Invalid number of references
+            //                ////if (elementPoint == null || elemRef == null || targetGridRef == null) continue;
+            //                ////if (elemRef.ElementId == targetGridRef.ElementId) continue;
+            //                ////ReferenceArray refArray = new ReferenceArray();
+            //                ////refArray.Append(targetGridRef);
+            //                ////refArray.Append(elemRef);
+            //                ////if (refArray.Size < 2) continue;
+            //                ////// 加长尺寸线，并统一到构件所在 Z 平面，确保与两个引用都能关联
+            //                ////XYZ dimLineStart = new XYZ(elementPoint.X, elementPoint.Y, elementPoint.Z);
+            //                ////XYZ dimLineEnd = new XYZ(
+            //                ////    elementPoint.X + normal.X * 100.0,
+            //                ////    elementPoint.Y + normal.Y * 100.0,
+            //                ////    elementPoint.Z);
+            //                ////Line dimLine = Line.CreateUnbound(dimLineStart, dimLineEnd);
+            //                ////ElementId defaultDimTypeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
+            //                ////DimensionType defaultDimType = doc.GetElement(defaultDimTypeId) as DimensionType;
+            //                ////if (defaultDimType != null)
+            //                ////    doc.Create.NewDimension(activeView, dimLine, refArray, defaultDimType);
+            //                ////else
+            //                ////    doc.Create.NewDimension(activeView, dimLine, refArray);
+            //                ////最近的轴线及引用 Reference targetGridRef
+            //                //Reference elemRef = null;
+            //                //// A. 可载入族（停车场、风口、柱等）
+            //                //if (elem is FamilyInstance fi)
+            //                //{
+            //                //    if (fi.Location is LocationPoint locPoint2)
+            //                //    {
+            //                //        elementPoint = locPoint2.Point;
+            //                //        // 获取与轴线平行的中心参考面（优先判断平行方向的基准面）
+            //                //        elemRef = GetParallelFamilyReference(fi, dir1);
+            //                //        //if (elemRef == null)
+            //                //        //{
+            //                //        //    TaskDialog.Show("tt", "unPASS"+elem.Id.ToString());
+            //                //        //}
+            //                //        XYZ selPoint = elementPoint;
+            //                //        ReferenceArray refArray = new ReferenceArray();
+            //                //        Grid grid = doc.GetElement(targetGridRef) as Grid;
+            //                //        if (grid != null && grid.Curve is Line)
+            //                //        {
+            //                //            refArray.Append(targetGridRef);
+            //                //        }
+            //                //        Line tempLine = grid.Curve as Line;
+            //                //        //无限延长线保证放置点投影到线上
+            //                //        tempLine.MakeUnbound();
+            //                //        //点Z值坐标调0，轴网基准在0
+            //                //        selPoint = new XYZ(selPoint.X, selPoint.Y, 0);
+            //                //        //取投影点
+            //                //        XYZ targetPoint = tempLine.Project(selPoint).XYZPoint;
+            //                //        //两点确定方向向量，转为单位向量
+            //                //        XYZ direction = (targetPoint - selPoint).Normalize();
+            //                //        //创建标注线
+            //                //        Line dimLine = Line.CreateUnbound(selPoint, direction);
+            //                //        // 获取线性尺寸标注的默认类型ID
+            //                //        ElementId defaultDimTypeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
+            //                //        DimensionType defaultDimType = doc.GetElement(defaultDimTypeId) as DimensionType;
+            //                //        doc.Create.NewDimension(activeView, dimLine, refArray, defaultDimType);
+            //                //        //if (defaultDimType != null)
+            //                //        //    doc.Create.NewDimension(activeView, dimLine, refArray, defaultDimType);
+            //                //        //else
+            //                //        //    doc.Create.NewDimension(activeView, dimLine, refArray);
+            //                //    }
+            //                //}
+            //                //// B. 线性系统族（墙等）
+            //                //else if (elem.Location is LocationCurve locCurve && locCurve.Curve is Line elemLine)
+            //                //{
+            //                //    TaskDialog.Show("tt", "PASS");
+            //                //    //XYZ elemDir = new XYZ(elemLine.Direction.X, elemLine.Direction.Y, 0).Normalize();
+            //                //    //if (Math.Abs(elemDir.CrossProduct(dir1).Z) < 1e-4) // 平行
+            //                //    //{
+            //                //    //    elementPoint = elemLine.Evaluate(0.5, true);
+            //                //    //    elemRef = locCurve.Curve.Reference;
+            //                //    //}
+            //                //}
+            //                ////// 使用筛选后的轴网和 Reference 继续后续标注逻辑
+            //                ////List<Grid> grids = retainedGridRefs.Select(item => item.Grid).ToList();
+            //                ////List<Reference> refsForDimension = retainedGridRefs.Select(item => item.Ref).ToList();
+            //                ////// 例如，后续构造尺寸引用时使用 refsForDimension，
+            //                //////标注放置点设置为无捕捉，选择放置点
+            //                ////XYZ selPoint = uiDoc.Selection.PickPoint(ObjectSnapTypes.None, "选择尺寸放置点");
+            //                //////标注引用集合
+            //                ////ReferenceArray referenceArray1 = new ReferenceArray();
+            //                ////foreach (var g in refsForDimension)
+            //                ////{
+            //                ////    Grid grid = doc.GetElement(g) as Grid;
+            //                ////    if (grid != null && grid.Curve is Line)
+            //                ////    {
+            //                ////        referenceArray1.Append(g);
+            //                ////    }
+            //                ////}
+            //                //////取任意轴网定位线，拾取点作垂涎，以此为尺寸标注线
+            //                ////Grid tmpGrid = doc.GetElement(refsForDimension.FirstOrDefault()) as Grid;
+            //                ////Line tempLine = tmpGrid.Curve as Line;
+            //                //////无限延长线保证放置点投影到线上
+            //                ////tempLine.MakeUnbound();
+            //                //////点Z值坐标调0，轴网基准在0
+            //                ////selPoint = new XYZ(selPoint.X, selPoint.Y, 0);
+            //                //////取投影点
+            //                ////XYZ targetPoint = tempLine.Project(selPoint).XYZPoint;
+            //                //////两点确定方向向量，转为单位向量
+            //                ////XYZ direction = (targetPoint - selPoint).Normalize();
+            //                //////创建标注线
+            //                ////Line dimLine = Line.CreateUnbound(selPoint, direction);
+
+            //                ////// 无有效定位点或无有效几何引用则跳过
+            //                ////if (elementPoint == null || elemRef == null) continue;
+            //                ////// 组装 ReferenceArray
+            //                ////ReferenceArray refArray = new ReferenceArray();
+            //                ////refArray.Append(targetGridRef);
+            //                ////refArray.Append(elemRef);
+            //                ////TaskDialog.Show("tt", refArray.Size.ToString());
+            //                ////// 创建尺寸界线（必须垂直于轴线方向，即沿法向 normal）
+            //                ////XYZ dimLineStart = elementPoint;
+            //                ////XYZ dimLineEnd = elementPoint + normal * 10.0; // 虚拟引线
+            //                ////Line dimLine = Line.CreateBound(dimLineStart, dimLineEnd);
+            //                ////// 获取线性尺寸标注的默认类型ID
+            //                ////ElementId defaultDimTypeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
+            //                ////DimensionType defaultDimType = doc.GetElement(defaultDimTypeId) as DimensionType;
+            //                ////if (defaultDimType != null)
+            //                ////    doc.Create.NewDimension(activeView, dimLine, refArray, defaultDimType);
+            //                ////else
+            //                ////    doc.Create.NewDimension(activeView, dimLine, refArray);
+            //            }
+            //        }
+            //        trans.Commit();
+            //    }
+            //    // 6. 输出结果
+            //    StringBuilder sb = new StringBuilder();
+            //    sb.AppendLine($"在轴线 [{grid1.Name}] 和 [{grid2.Name}] 之间找到 {results.Count} 个构件：\n");
+            //    foreach (var r in results.Take(15)) // 截取前15条展示
+            //    {
+            //        sb.AppendLine($"ID: {r.ElementId.IntegerValue} [{r.CategoryName}] -> 更靠近轴线: [{r.CloserGridName}] " +
+            //                      $"(距{grid1.Name}: {r.DistToGrid1_mm:F0}mm, 距{grid2.Name}: {r.DistToGrid2_mm:F0}mm)");
+            //    }
+            //    if (results.Count > 15)
+            //    {
+            //        sb.AppendLine($"... 还有 {results.Count - 15} 个构件未全部列出。");
+            //    }
+            //    TaskDialog.Show("查询结果", sb.ToString());
+            //}
+            //catch (Autodesk.Revit.Exceptions.OperationCanceledException)
+            //{
+            //    return Result.Cancelled;
+            //}
+            //catch (Exception ex)
+            //{
+            //    TaskDialog.Show("tt", ex.Message);
+            //    return Result.Failed;
+            //} 
+
+            ////1201 重新实现拾取构件翻模
+            //try
+            //{
+            //    if (doc.ActiveView.ViewType != ViewType.FloorPlan)
+            //    {
+            //        TaskDialog.Show("错误", $"请在平面视图执行本操作。");
+            //        return Result.Cancelled;
+            //    }
+            //    using (Transaction ts = new Transaction(doc, "从CAD生成柱子"))
+            //    {
+            //        ts.Start();
+            //        Reference r = uiDoc.Selection.PickObject(ObjectType.PointOnElement, "请拾取一个代表柱子的CAD图元");
+            //        Element cadLink = doc.GetElement(r);
+            //        GeometryObject pickedGeoObj = cadLink.GetGeometryObjectFromReference(r);
+            //        if (pickedGeoObj == null || pickedGeoObj.GraphicsStyleId == ElementId.InvalidElementId)
+            //        {
+            //            TaskDialog.Show("错误", "无法获取有效的图形样式信息。");
+            //            return Result.Failed;
+            //        }
+            //        ElementId graphicsStyleId = pickedGeoObj.GraphicsStyleId;
+            //        GeometryElement geoElem = cadLink.get_Geometry(new Options());
+            //        int createdRectCount = 0;
+            //        int createdRoundCount = 0;
+            //        // 使用 SelectMany 遍历所有几何实例
+            //        foreach (var inst in geoElem.OfType<GeometryInstance>())
+            //        {
+            //            Transform transform = inst.Transform;
+            //            GeometryElement instGeo = inst.GetInstanceGeometry();
+            //            // --- 1. 处理闭合多段线（生成矩形柱） ---
+            //            var polyLinesOnLayer = instGeo.OfType<PolyLine>()
+            //                .Where(pl => pl.GraphicsStyleId == graphicsStyleId);
+            //            foreach (var polyLine in polyLinesOnLayer)
+            //            {
+            //                IList<XYZ> points = polyLine.GetCoordinates();
+            //                // 正确的闭合判断
+            //                bool isClosed = points.Count > 2 && points[0].IsAlmostEqualTo(points[points.Count - 1]);
+            //                if (!isClosed) continue;
+            //                Outline outline = polyLine.GetOutline();
+            //                double b = Math.Abs(outline.MaximumPoint.X - outline.MinimumPoint.X);
+            //                double h = Math.Abs(outline.MaximumPoint.Y - outline.MinimumPoint.Y);
+            //                XYZ centerInCad = (outline.MaximumPoint + outline.MinimumPoint) / 2.0;
+            //                XYZ centerInRevit = transform.OfPoint(centerInCad);
+            //                FamilySymbol columnSymbol = CreateOrGetRectangularColumnSymbol(doc, "CADC_结构_混凝土矩形柱", b, h, ts);
+            //                if (columnSymbol != null)
+            //                {
+            //                    CreateColumnInstance(doc, centerInRevit, columnSymbol);
+            //                    createdRectCount++;
+            //                }
+            //                else return Result.Failed;
+            //            }
+            //            // --- 2. 处理圆（生成圆柱） ---
+            //            var arcsOnLayer = instGeo.OfType<Arc>().Where(a => a.GraphicsStyleId == graphicsStyleId);
+            //            foreach (var arc in arcsOnLayer)
+            //            {
+            //                // 判断是否为一个完整的圆
+            //                // 一个完整的圆，其起点和终点在参数上相差2*PI，或者它是一个无边界的圆弧
+            //                bool isFullCircle = !arc.IsBound || arc.GetEndPoint(0).IsAlmostEqualTo(arc.GetEndPoint(1));
+            //                if (!isFullCircle) continue;
+            //                double diameter = arc.Radius * 2;
+            //                XYZ centerInCad = arc.Center;
+            //                XYZ centerInRevit = transform.OfPoint(centerInCad);
+            //                FamilySymbol columnSymbol = CreateOrGetRoundColumnSymbol(doc, "CADC_结构_混凝土圆形柱", diameter, ts);
+            //                if (columnSymbol != null)
+            //                {
+            //                    CreateColumnInstance(doc, centerInRevit, columnSymbol);
+            //                    createdRoundCount++;
+            //                }
+            //                else return Result.Failed;
+            //            }
+            //        }
+            //        if (createdRectCount == 0 && createdRoundCount == 0)
+            //        {
+            //            ts.RollBack(); // 没创建任何东西，回滚事务
+            //            TaskDialog.Show("提示", "在所选图层上未找到任何可识别的闭合多段线或圆。");
+            //            return Result.Cancelled;
+            //        }
+            //        ts.Commit();
+            //        TaskDialog.Show("成功", $"操作完成！\n创建了 {createdRectCount} 个矩形柱。\n创建了 {createdRoundCount} 个圆形柱。");
+            //        return Result.Succeeded;
+            //    }
+            //}
+            //catch (Autodesk.Revit.Exceptions.OperationCanceledException)
+            //{
+            //    return Result.Cancelled;
+            //}
+            //catch (Exception ex)
+            //{
+            //    message = ex.Message;
+            //    // 确保在发生异常时回滚事务（如果它还未提交或回滚）
+            //    // using语句会自动处理，但明确一下逻辑
+            //    TaskDialog.Show("致命错误", $"执行过程中发生错误: {ex.Message}");
+            //    return Result.Failed;
+            //}
+
+
+            //1201
+            //TestWindow testWindow = new TestWindow(uiApp);
+            //testWindow.ShowDialog();
+
+            ////1029 房间处理三角重
+            //if (!(view is ViewPlan))
+            //{
+            //    TaskDialog.Show("房间检查", "请在平面视图中运行此命令。");
+            //    return Result.Cancelled;
+            //}
+
+            //Room room;
+            //try
+            //{
+            //    Reference reference = uiDoc.Selection.PickObject(
+            //        ObjectType.Element,
+            //        new RoomSelectionFilter(),
+            //        "请选择一个房间");
+
+            //    room = doc.GetElement(reference) as Room;
+            //}
+            //catch (Autodesk.Revit.Exceptions.OperationCanceledException)
+            //{
+            //    return Result.Cancelled;
+            //}
+
+            //if (room == null || room.Area <= 0)
+            //{
+            //    TaskDialog.Show("房间检查", "所选对象不是有效房间，或房间面积为零。");
+            //    return Result.Failed;
+            //}
+
+            //List<XYZ> polygon;
+            //string error;
+            //if (!TryGetRoomPolygon(room, out polygon, out error))
+            //{
+            //    TaskDialog.Show("房间预检失败", error);
+            //    return Result.Failed;
+            //}
+
+            //List<Triangle> triangles;
+            //if (!TryTriangulate(polygon, out triangles, out error))
+            //{
+            //    TaskDialog.Show("三角剖分失败", error);
+            //    return Result.Failed;
+            //}
+
+            //List<int> guardVertices;
+            //if (!TryThreeColor(triangles, polygon.Count, out guardVertices, out error))
+            //{
+            //    TaskDialog.Show("三色染色失败", error);
+            //    return Result.Failed;
+            //}
+
+            //double triangulatedArea = triangles.Sum(t =>
+            //    Math.Abs(Cross(
+            //        polygon[t.A],
+            //        polygon[t.B],
+            //        polygon[t.C])) * 0.5);
+
+            //double roomArea = room.Area;
+            //double areaTolerance = Math.Max(0.01, roomArea * 1e-6);
+
+            //if (Math.Abs(triangulatedArea - roomArea) > areaTolerance)
+            //{
+            //    TaskDialog.Show(
+            //        "面积校验失败",
+            //        "三角形面积与 Room.Area 差异超过容差。\n" +
+            //        "Room.Area: " + roomArea.ToString("F4") + " ft²\n" +
+            //        "三角形面积: " + triangulatedArea.ToString("F4") + " ft²\n" +
+            //        "差值: " + Math.Abs(triangulatedArea - roomArea).ToString("F4") + " ft²\n\n" +
+            //        "可能原因：轮廓离散精度不足，或房间边界不符合简单多边形要求。");
+            //    return Result.Failed;
+            //}
+
+            //using (Transaction tx = new Transaction(doc, "房间三角剖分与守卫检查"))
+            //{
+            //    tx.Start();
+
+            //    Plane plane = Plane.CreateByNormalAndOrigin(
+            //        XYZ.BasisZ,
+            //        polygon[0]);
+
+            //    SketchPlane sketchPlane = SketchPlane.Create(doc, plane);
+
+            //    foreach (Triangle triangle in triangles)
+            //    {
+            //        AddDetailLine(doc, view, sketchPlane,
+            //            polygon[triangle.A], polygon[triangle.B]);
+            //        AddDetailLine(doc, view, sketchPlane,
+            //            polygon[triangle.B], polygon[triangle.C]);
+            //        AddDetailLine(doc, view, sketchPlane,
+            //            polygon[triangle.C], polygon[triangle.A]);
+            //    }
+
+            //    foreach (int vertexIndex in guardVertices)
+            //    {
+            //        AddGuardMarker(
+            //            doc,
+            //            view,
+            //            sketchPlane,
+            //            polygon[vertexIndex]);
+            //    }
+
+            //    tx.Commit();
+            //}
+
+            //double areaM2 = UnitUtils.ConvertFromInternalUnits(
+            //    triangulatedArea,
+            //    UnitTypeId.SquareMeters);
+
+            //TaskDialog.Show(
+            //    "房间检查结果",
+            //    "房间：" + room.Name + "\n" +
+            //    "轮廓顶点数：" + polygon.Count + "\n" +
+            //    "三角形数量：" + triangles.Count + "\n" +
+            //    "三角形面积合计：" + areaM2.ToString("F3") + " m²\n" +
+            //    "守卫点数量：" + guardVertices.Count);
+            //////1128 HY4改后扣减
+            //// 主流程：候选集只收集一次；需 using Autodesk.Revit.UI;
+            //var columns = new FilteredElementCollector(doc)
+            //    .OfCategory(BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType().ToElements();
+            //var beams = new FilteredElementCollector(doc)
+            //    .OfCategory(BuiltInCategory.OST_StructuralFraming).WhereElementIsNotElementType().ToElements();
+            //var floors = new FilteredElementCollector(doc)
+            //    .OfCategory(BuiltInCategory.OST_Floors).WhereElementIsNotElementType().ToElements();
+            //if (columns.Count == 0 || beams.Count == 0 || floors.Count == 0)
+            //{
+            //    TaskDialog.Show("tt", "模型中未同时检测到可扣减对象（梁、板、柱），请核查后重试。");
+            //    return Result.Cancelled;
+            //}
+
+            //var beamAndFloor = beams.Concat(floors).ToList();
+
+            //int ok = 0, fail = 0;
+            //const double expand = 0.01; // ft ≈ 3mm
+
+            //using (Transaction t = new Transaction(doc, "调整结构扣减"))
+            //{
+            //    t.Start();
+            //    foreach (Element c in columns)
+            //        foreach (Element n in GetIntersectingElements(doc, c, expand, beamAndFloor,
+            //                     BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_Floors))
+            //            if (EnsureJoinOrder(doc, c, n) == 0) ok++; else fail++;
+
+            //    doc.Regenerate(); // 阶段 1 改了几何，阶段 2 的包围盒需重算
+
+            //    foreach (Element b in beams)
+            //        foreach (Element n in GetIntersectingElements(doc, b, expand, floors,
+            //                     BuiltInCategory.OST_Floors))
+            //            if (EnsureJoinOrder(doc, b, n) == 0) ok++; else fail++;
+            //    t.Commit();
+            //}
+            //TaskDialog.Show("几何连接", $"校正成功 {ok} 对，失败/跳过 {fail} 对（详见调试输出）");
+            ////例程结束
+            //// 0404 升级柱切板和梁，梁切板。使用 BuiltInCategory 枚举 
+            //var structuralColumns = new FilteredElementCollector(doc)
+            //    .OfCategory(BuiltInCategory.OST_StructuralColumns)
+            //    .WhereElementIsNotElementType().ToElements();
+            //var structuralFraming = new FilteredElementCollector(doc)
+            //    .OfCategory(BuiltInCategory.OST_StructuralFraming)
+            //    .WhereElementIsNotElementType().ToElements();
+            //using (Transaction transaction = new Transaction(doc, "自动调整几何连接关系"))
+            //{
+            //    transaction.Start();
+            //    // 1. 柱切割梁和楼板
+            //    foreach (Element column in structuralColumns)
+            //    {
+            //        List<Element> nearbyElements = GetIntersectingElements(doc, column, 0.1); // 稍微扩大搜索范围
+            //        foreach (Element nearbyElem in nearbyElements)
+            //        {
+            //            // 使用类型安全的比较
+            //            var categoryId = nearbyElem.Category.Id.IntegerValue;
+            //            if (categoryId == (int)BuiltInCategory.OST_StructuralFraming || categoryId == (int)BuiltInCategory.OST_Floors)
+            //            {
+            //                EnsureJoinOrder(doc, column, nearbyElem);
+            //            }
+            //        }
+            //    }
+            //    // 2. 梁切割楼板
+            //    foreach (Element beam in structuralFraming)
+            //    {
+            //        List<Element> nearbyElements = GetIntersectingElements(doc, beam, 0.1); // 稍微扩大搜索范围
+            //        foreach (Element nearbyElem in nearbyElements)
+            //        {
+            //            if (nearbyElem.Category.Id.IntegerValue == (int)BuiltInCategory.OST_Floors)
+            //            {
+            //                EnsureJoinOrder(doc, beam, nearbyElem);
+            //            }
+            //        }
+            //    }
+            //    transaction.Commit();
+            //}
+            ////例程结束
+            //////0811 射线360扫射检测碰撞.OK
+            //try
+            //{
+            //    // 获取用户选择的点作为射线起点
+            //    XYZ origin = uiDoc.Selection.PickPoint("请选择射线起点");
+            //    double deltaHeight = 200;
+            //    HashSet<ElementId> hitElementIds = new HashSet<ElementId>();
+            //    StringBuilder stringBuilder = new StringBuilder();
+            //    // 5. 在XY平面进行360度检测（每1度一次）
+            //    for (int angle = 0; angle < 360; angle++)
+            //    {
+            //        // 计算当前角度方向向量（Z=0）
+            //        double radians = angle * Math.PI / 180;
+            //        XYZ direction = new XYZ(Math.Cos(radians), Math.Sin(radians), 0);
+            //        // 执行射线检测
+            //        ElementId hitElementId = RaycastNearest(doc, origin, direction, deltaHeight);
+            //        if (hitElementId != ElementId.InvalidElementId)
+            //        {
+            //            hitElementIds.Add(hitElementId);
+            //        }
+            //    }
+            //    foreach (var item in hitElementIds)
+            //    {
+            //        stringBuilder.AppendLine(item.ToString());
+            //    }
+            //    if (hitElementIds == null) { TaskDialog.Show("结果", "没有检测到碰撞对象"); }
+            //    else
+            //    {
+            //        TaskDialog.Show("结果", $"检测到碰撞对象: {hitElementIds.Count}\n" + $"ID: {stringBuilder.ToString()}");
+            //        // 高亮显示碰撞到的图元
+            //        uiDoc.Selection.SetElementIds(hitElementIds);
+            //    }
+            //    return Result.Succeeded;
+            //}
+            //catch (Exception ex)
+            //{
+            //    TaskDialog.Show("tt", ex.Message.ToString());
+            //    return Result.Failed;
+            //}
+            ////例程结束
+            ////0811 二维射线法手搓尝试，单点单方向碰撞.OK
+            //try
+            //{
+            //    // 获取用户选择的点作为射线起点
+            //    XYZ origin = uiDoc.Selection.PickPoint("请选择射线起点");
+            //    // 定义射线方向（这里使用X轴方向）
+            //    XYZ direction = XYZ.BasisX;
+            //    double deltaHeight = 200;
+            //    // 执行射线检测
+            //    ElementId hitElementId = RaycastNearest(doc, origin, direction, deltaHeight);
+            //    if (hitElementId == ElementId.InvalidElementId)
+            //    {
+            //        TaskDialog.Show("结果", "没有检测到碰撞对象");
+            //    }
+            //    else
+            //    {
+            //        Element hitElement = doc.GetElement(hitElementId);
+            //        TaskDialog.Show("结果", $"检测到碰撞对象: {hitElement.Name}\n" + $"ID: {hitElementId.IntegerValue}");
+            //        // 高亮显示碰撞到的图元
+            //        uiDoc.Selection.SetElementIds(new List<ElementId> { hitElementId });
+            //    }
+            //    return Result.Succeeded;
+            //}
+            //catch (Exception ex)
+            //{
+            //    TaskDialog.Show("tt", ex.Message.ToString());
+            //    return Result.Failed;
+            //}
+            ////例程结束
+            //////1003 升级二维射线检测方法
+            //try
+            //{
+            //    // 1. 获取用户选择的点作为射线起点
+            //    XYZ origin = uiDoc.Selection.PickPoint("请选择扫描中心点");
+            //    // 2. 定义扫描高度 (例如 200mm)
+            //    double deltaHeightMM = 200.0;
+            //    double heightOffset = UnitUtils.ConvertToInternalUnits(deltaHeightMM, UnitTypeId.Millimeters);
+            //    XYZ scanOrigin = origin + new XYZ(0, 0, heightOffset);
+            //    // 3. 准备结果容器和字符串构建器
+            //    HashSet<ElementId> hitElementIds = new HashSet<ElementId>();
+            //    StringBuilder stringBuilder = new StringBuilder();
+            //    // 4. (性能优化) 在循环外创建 ReferenceIntersector
+            //    View3D view3D = FindBest3DView(doc);
+            //    if (view3D == null)
+            //    {
+            //        message = "项目中找不到可用于检测的3D视图。";
+            //        return Result.Failed;
+            //    }
+            //    ReferenceIntersector intersector = new ReferenceIntersector(view3D);
+            //    intersector.TargetType = FindReferenceTarget.Face;
+            //    intersector.FindReferencesInRevitLinks = true;
+            //    // 5. 在XY平面进行360度检测
+            //    for (int angle = 0; angle < 360; angle++)
+            //    {
+            //        double radians = angle * Math.PI / 180.0;
+            //        XYZ direction = new XYZ(Math.Cos(radians), Math.Sin(radians), 0);
+            //        // 执行射线检测
+            //        ReferenceWithContext refWithContext = intersector.FindNearest(scanOrigin, direction);
+            //        if (refWithContext != null)
+            //        {
+            //            Reference reference = refWithContext.GetReference();
+            //            if (reference != null && reference.ElementId != ElementId.InvalidElementId)
+            //            {
+            //                hitElementIds.Add(reference.ElementId);
+            //            }
+            //        }
+            //    }
+            //    // 6. 处理并显示结果
+            //    if (hitElementIds.Count == 0)
+            //    {
+            //        TaskDialog.Show("扫描结果", "在指定高度和范围内没有检测到任何对象。");
+            //    }
+            //    else
+            //    {
+            //        foreach (var id in hitElementIds)
+            //        {
+            //            Element elem = doc.GetElement(id);
+            //            stringBuilder.AppendLine($"ID: {id.IntegerValue}, 名称: {elem?.Name ?? "N/A"}");
+            //        }
+            //        TaskDialog.Show("扫描结果", $"共检测到 {hitElementIds.Count} 个独立对象:{stringBuilder}");
+            //        // 高亮显示碰撞到的图元
+            //        uiDoc.Selection.SetElementIds(hitElementIds.ToList());
+            //        uiDoc.RefreshActiveView();
+            //    }
+            //    return Result.Succeeded;
+            //}
+            //catch (Autodesk.Revit.Exceptions.OperationCanceledException)
+            //{
+            //    // 用户按 ESC 取消，是正常操作
+            //    return Result.Cancelled;
+            //}
+            //catch (Exception ex)
+            //{
+            //    // 其他意外错误
+            //    message = ex.Message;
+            //    return Result.Failed;
+            //}
+            ////例程结束
+
 
             //        //////0507 官方代码测试
             //        //UIAPI详细说明，新增选项等

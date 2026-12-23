@@ -84,6 +84,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="ArrangeRectangle.cs" />
+    <Compile Include="filter\LevelFilter.cs" />
     <Compile Include="Obselete\AssembleStairTest.cs" />
     <Compile Include="filter\GridFilter.cs" />
     <Compile Include="Form\BacthDelModelElementView.xaml.cs">
