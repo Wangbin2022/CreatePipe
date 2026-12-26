@@ -11,6 +11,7 @@ using CreatePipe.Utils;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
 
 namespace CreatePipe
 {
@@ -25,394 +26,409 @@ namespace CreatePipe
             Autodesk.Revit.DB.View activeView = uiDoc.ActiveView;
             UIApplication uiApp = commandData.Application;
 
-
-
-            ////1222 门窗洞口选择标注
-            // 1. 标高选择
-            IList<Reference> selectedRefs = uiDoc.Selection.PickObjects(ObjectType.Element, new LevelFilter(), "请选择标高");
-            if (selectedRefs == null || selectedRefs.Count < 2) return Result.Cancelled;
-            List<Level> levels = new List<Level>();
-            foreach (Reference reference in selectedRefs)
+            //1226 空立面标记和位置重叠的重复立面标记，测试有问题，考察以后是否还有必要深化。
+            using (Transaction trans = new Transaction(doc, "检查并修复四向立面"))
             {
-                if (reference.ElementId != ElementId.InvalidElementId)
-                {
-                    if (doc.GetElement(reference) is Level level && !levels.Any(l => l.Id == level.Id))
-                    {
-                        levels.Add(level);
-                    }
-                }
-            }
-            if (levels.Count < 2)
-            {
-                TaskDialog.Show("提示", "请至少选择两个不同的标高。");
-                return Result.Cancelled;
-            }
-            // 2. 门窗选择
-            IList<Reference> openningRefs = uiDoc.Selection.PickObjects(ObjectType.Element, new OpenningFilter(), "请选择门窗");
-            if (openningRefs == null || openningRefs.Count == 0) return Result.Cancelled;
-            // 3. 确保立/剖面有工作平面以支持 PickPoint
-            using (Transaction txPlane = new Transaction(doc, "临时工作平面"))
-            {
-                txPlane.Start();
-                if (activeView.SketchPlane == null)
-                {
-                    Plane viewPlane = Plane.CreateByNormalAndOrigin(activeView.ViewDirection, activeView.Origin);
-                    activeView.SketchPlane = SketchPlane.Create(doc, viewPlane);
-                }
-                txPlane.Commit();
-            }
-            XYZ pickPt;
-            try
-            {
-                pickPt = uiDoc.Selection.PickPoint("请点击放置尺寸线的位置");
-            }
-            catch (Autodesk.Revit.Exceptions.OperationCanceledException)
-            {
-                return Result.Cancelled;
-            }
-            // 4. 准备引用集合与高程去重集合（精度约 0.03mm）
-            XYZ upDir = activeView.UpDirection.Normalize();
-            ReferenceArray dimRefs = new ReferenceArray();
-            HashSet<long> addedElevations = new HashSet<long>();
-            foreach (Level lvl in levels)
-            {
-                long elevKey = (long)Math.Round(new XYZ(0, 0, lvl.Elevation).DotProduct(upDir) * 10000);
-                if (addedElevations.Add(elevKey))
-                {
-                    dimRefs.Append(new Reference(lvl));
-                }
-            }
-            // 5. 提取每个门窗的顶面和底面引用
-            Options opt = new Options
-            {
-                ComputeReferences = true,
-                DetailLevel = ViewDetailLevel.Fine
-            };
-            bool isSection = activeView.ViewType == ViewType.Section;
-            XYZ viewOrigin = activeView.Origin;
-            XYZ viewDir = activeView.ViewDirection.Normalize();
-            foreach (Reference openRef in openningRefs)
-            {
-                FamilyInstance fi = doc.GetElement(openRef) as FamilyInstance;
-                if (fi == null) continue;
-                BoundingBoxXYZ bb = fi.get_BoundingBox(null);
-                if (bb == null) continue;
-                // 5.1 剖面视图中，排除未被剖切面切到的门窗
-                if (isSection)
-                {
-                    // 计算包围盒在视图方向上的投影范围，判断是否跨过剖切面（Origin）
-                    double minD = double.MaxValue, maxD = double.MinValue;
-                    for (int i = 0; i < 8; i++)
-                    {
-                        XYZ corner = new XYZ(
-                            (i & 1) == 0 ? bb.Min.X : bb.Max.X,
-                            (i & 2) == 0 ? bb.Min.Y : bb.Max.Y,
-                            (i & 4) == 0 ? bb.Min.Z : bb.Max.Z);
-                        double d = (corner - viewOrigin).DotProduct(viewDir);
-                        if (d < minD) minD = d;
-                        if (d > maxD) maxD = d;
-                    }
-                    // 包围盒完全在剖切面一侧，说明未剖到
-                    if (minD > 1e-4 || maxD < -1e-4) continue;
-                }
-                // 5.2 优先获取族自带的 Top / Bottom 参照平面
-                Reference bottomRef = fi.GetReferences(FamilyInstanceReferenceType.Bottom).FirstOrDefault();
-                Reference topRef = fi.GetReferences(FamilyInstanceReferenceType.Top).FirstOrDefault();
-                double bottomProj = bb.Min.DotProduct(upDir);
-                double topProj = bb.Max.DotProduct(upDir);
-                // 5.3 若族未定义 Top/Bottom 参照，则从 3D 几何中提取
-                if (bottomRef == null || topRef == null)
-                {
-                    GeometryElement geomElem = fi.get_Geometry(opt);
-                    if (geomElem != null)
-                    {
-                        double minProj = double.MaxValue;
-                        double maxProj = double.MinValue;
-                        foreach (GeometryObject geomObj in geomElem)
-                        {
-                            if (geomObj is GeometryInstance gi)
-                            {
-                                GeometryElement symbolGeom = gi.GetSymbolGeometry();
-                                Transform transform = gi.Transform;
-                                foreach (GeometryObject subObj in symbolGeom)
-                                {
-                                    Solid solid = subObj as Solid;
-                                    if (solid == null || solid.Faces.Size == 0) continue;
-
-                                    foreach (Autodesk.Revit.DB.Face face in solid.Faces)
-                                    {
-                                        PlanarFace planarFace = face as PlanarFace;
-                                        if (planarFace == null || planarFace.Reference == null) continue;
-                                        XYZ worldNormal = transform.OfVector(planarFace.FaceNormal).Normalize();
-                                        if (Math.Abs(Math.Abs(worldNormal.DotProduct(upDir)) - 1.0) > 1e-4) continue;
-                                        double proj = transform.OfPoint(planarFace.Origin).DotProduct(upDir);
-                                        if (bottomRef == null && proj < minProj)
-                                        {
-                                            minProj = proj;
-                                            bottomProj = proj;
-                                            bottomRef = planarFace.Reference;
-                                        }
-                                        if (topRef == null && proj > maxProj)
-                                        {
-                                            maxProj = proj;
-                                            topProj = proj;
-                                            topRef = planarFace.Reference;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // 5.4 高程去重后再加入标注集合，避免同一高度产生 0 尺寸
-                if (bottomRef != null && addedElevations.Add((long)Math.Round(bottomProj * 10000)))
-                {
-                    dimRefs.Append(bottomRef);
-                }
-                if (topRef != null && topRef != bottomRef && addedElevations.Add((long)Math.Round(topProj * 10000)))
-                {
-                    dimRefs.Append(topRef);
-                }
-            }
-            if (dimRefs.Size < 3)
-            {
-                TaskDialog.Show("提示", "未能提取到有效的门窗顶底面引用。");
-                return Result.Failed;
-            }
-            // 6. 创建一道连续尺寸线
-            Line dimLine = Line.CreateUnbound(pickPt, upDir);
-            using (Transaction tx = new Transaction(doc, "门窗与标高连续标注"))
-            {
-                tx.Start();
-                ElementId defaultDimTypeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
-                DimensionType dimType = doc.GetElement(defaultDimTypeId) as DimensionType;
-                if (dimType != null)
-                    doc.Create.NewDimension(activeView, dimLine, dimRefs, dimType);
-                else
-                    doc.Create.NewDimension(activeView, dimLine, dimRefs);
-                tx.Commit();
+                trans.Start();
+                string resultMsg = CheckAndFixElevations(doc);
+                trans.Commit();
+                TaskDialog.Show("立面检查结果", resultMsg);
             }
 
-            ////1222 标高选择标注
-            //IList<Reference> selectedRefs = uiDoc.Selection.PickObjects(ObjectType.Element, new LevelFilter(), "请选择标高");
-            //if (selectedRefs == null || selectedRefs.Count < 2) return Result.Cancelled;
-            //List<Level> levels = new List<Level>();
-            //foreach (Reference reference in selectedRefs)
+            ////1226 门窗洞口按边界标注，待测试
+            //if (!(activeView is ViewPlan))
             //{
-            //    if (reference.ElementId != ElementId.InvalidElementId)
-            //    {
-            //        if (doc.GetElement(reference) is Level level && !levels.Any(l => l.Id == level.Id))
-            //        {
-            //            levels.Add(level);
-            //        }
-            //    }
-            //}
-            //if (levels.Count < 2)
-            //{
-            //    TaskDialog.Show("提示", "请至少选择两个不同的标高。");
+            //    TaskDialog.Show("提示", "请在平面视图中执行。");
             //    return Result.Cancelled;
             //}
-            //// 2. 按标高高程从低到高排序
-            //levels = levels.OrderBy(l => l.Elevation).ToList();
-            //// 3. 确保立/剖面有工作平面以支持 PickPoint
-            //XYZ pickPt;
-            //using (Transaction txPlane = new Transaction(doc, "临时工作平面"))
-            //{
-            //    txPlane.Start();
-            //    if (activeView.SketchPlane == null)
-            //    {
-            //        Plane viewPlane = Plane.CreateByNormalAndOrigin(activeView.ViewDirection, activeView.Origin);
-            //        activeView.SketchPlane = SketchPlane.Create(doc, viewPlane);
-            //    }
-            //    txPlane.Commit();
-            //}
+            //Reference r1, r2;
             //try
             //{
-            //    pickPt = uiDoc.Selection.PickPoint("请点击放置分段标高尺寸线的位置");
+            //    r1 = uiDoc.Selection.PickObject(ObjectType.Element, new FamilyInstanceFilterClass(), "选择族实例");
+            //    r2 = uiDoc.Selection.PickObject(ObjectType.Element, new GridFilter(), "选择轴网");
             //}
             //catch (Autodesk.Revit.Exceptions.OperationCanceledException)
             //{
             //    return Result.Cancelled;
             //}
-            //// 4. 构造分段与总高标注线（沿视图 UpDirection 竖直方向）
-            //XYZ dimDir = activeView.UpDirection.Normalize();
-            //XYZ rightDir = activeView.RightDirection.Normalize();
-            //// 分段标注线
-            //Line segmentLine = Line.CreateUnbound(pickPt, dimDir);
-            //// 总高标注线（向右偏移，避免与分段标注重叠，偏移量随视图比例自适应）
-            //double offset = 10.0 * activeView.Scale / 304.8; // 约图纸上 15mm 的距离
-            //XYZ totalPt = pickPt.Add(rightDir.Multiply(offset));
-            //Line totalLine = Line.CreateUnbound(totalPt, dimDir);
-            //// 5. 准备引用集合
-            //ReferenceArray segmentRefs = new ReferenceArray();
-            //foreach (Level lvl in levels)
+            //FamilyInstance fi = doc.GetElement(r1.ElementId) as FamilyInstance;
+            //Grid tmpGrid = doc.GetElement(r2.ElementId) as Grid;
+
+            //// 1. 获取轴网曲线（只考虑直线轴网），强制投影到 Z = 0 平面
+            //Curve gridCurve = tmpGrid.Curve;
+            //if (!(gridCurve is Line))
             //{
-            //    segmentRefs.Append(new Reference(lvl));
-            //}
-            //ReferenceArray totalRefs = new ReferenceArray();
-            //totalRefs.Append(new Reference(levels.First()));
-            //totalRefs.Append(new Reference(levels.Last()));
-            //// 6. 创建标高标注
-            //using (Transaction tx = new Transaction(doc, "标高分段与总高标注"))
-            //{
-            //    tx.Start();
-            //    ElementId defaultDimTypeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
-            //    DimensionType dimType = doc.GetElement(defaultDimTypeId) as DimensionType;
-            //    // 生成分段标注
-            //    if (dimType != null)
-            //        doc.Create.NewDimension(activeView, segmentLine, segmentRefs, dimType);
-            //    else
-            //        doc.Create.NewDimension(activeView, segmentLine, segmentRefs);
-            //    // 标高数量 >= 3 时，额外生成总高标注
-            //    if (levels.Count >= 3)
-            //    {
-            //        if (dimType != null)
-            //            doc.Create.NewDimension(activeView, totalLine, totalRefs, dimType);
-            //        else
-            //            doc.Create.NewDimension(activeView, totalLine, totalRefs);
-            //    }
-            //    tx.Commit();
+            //    TaskDialog.Show("提示", "当前仅支持直线轴网的标注。");
+            //    return Result.Cancelled;
             //}
 
-            ////////1220 线性平行标注（墙近面标注）.OK
-            //// 1. 选择轴网与墙
-            //Reference ref1 = uiDoc.Selection.PickObject(ObjectType.Element, new GridFilter(), "请选择轴网");
-            //Grid grid = doc.GetElement(ref1) as Grid;
-            //Reference ref2 = uiDoc.Selection.PickObject(ObjectType.Element, new filterWallClass(), "请选择墙");
-            //Wall wall = doc.GetElement(ref2) as Wall;
-            //if (!(grid?.Curve is Line gridLine) || !(wall?.Location is LocationCurve locCurve) || !(locCurve.Curve is Line wallLine))
+            //XYZ p0 = new XYZ(gridCurve.GetEndPoint(0).X, gridCurve.GetEndPoint(0).Y, 0);
+            //XYZ p1 = new XYZ(gridCurve.GetEndPoint(1).X, gridCurve.GetEndPoint(1).Y, 0);
+            //Line flatGridLine = Line.CreateUnbound(p0, p1.Subtract(p0).Normalize());
+            //XYZ gridDir = flatGridLine.Direction.Normalize();
+
+            //// 2. 判断是否为门或窗
+            //bool isDoorOrWindow = fi.Category != null &&
+            //    (fi.Category.Id.IntegerValue == (int)BuiltInCategory.OST_Doors ||
+            //     fi.Category.Id.IntegerValue == (int)BuiltInCategory.OST_Windows);
+
+            //XYZ selPoint = null;
+            //Reference fiRef = null;
+
+            //if (isDoorOrWindow)
             //{
-            //    TaskDialog.Show("错误", "请选择直线轴网和直线墙。");
-            //    return Result.Failed;
-            //}
-            //// 2. 投影到当前视图平面（兼容平面、立面、剖面）
-            //Line viewGridLine = ProjectLineToView(gridLine, activeView);
-            //Line viewWallLine = ProjectLineToView(wallLine, activeView);
-            //if (viewGridLine == null || viewWallLine == null)
-            //{
-            //    TaskDialog.Show("错误", "当前视图方向无法投影所选图元。");
-            //    return Result.Failed;
-            //}
-            //XYZ viewNormal = activeView.ViewDirection.Normalize();
-            //XYZ viewOrigin = activeView.Origin;
-            //XYZ viewWallDir = viewWallLine.Direction.Normalize();
-            //XYZ viewGridDir = viewGridLine.Direction.Normalize();
-            //// 3. 确认墙与轴网在当前视图中平行
-            //if (Math.Abs(viewWallDir.CrossProduct(viewGridDir).DotProduct(viewNormal)) > 1e-6)
-            //{
-            //    TaskDialog.Show("错误", "所选墙与轴网在当前视图中不平行。");
-            //    return Result.Failed;
-            //}
-            //// 4. 获取墙的内外侧面引用，并选取在视图内离轴线最近的一侧
-            //IList<Reference> sideRefs = HostObjectUtils.GetSideFaces(wall, ShellLayerType.Exterior);
-            //IList<Reference> interiorRefs = HostObjectUtils.GetSideFaces(wall, ShellLayerType.Interior);
-            //Reference nearestWallFaceRef = null;
-            //double nearestDistance = double.MaxValue;
-            //foreach (Reference faceRef in sideRefs.Concat(interiorRefs))
-            //{
-            //    PlanarFace face = wall.GetGeometryObjectFromReference(faceRef) as PlanarFace;
-            //    if (face == null) continue;
-            //    // 将墙面原点投影到视图平面，再计算到视图内轴线的距离
-            //    XYZ faceOriginOnView = face.Origin - viewNormal * (face.Origin - viewOrigin).DotProduct(viewNormal);
-            //    IntersectionResult projection = viewGridLine.Project(faceOriginOnView);
-            //    if (projection == null) continue;
-            //    double distance = faceOriginOnView.DistanceTo(projection.XYZPoint);
-            //    if (distance < nearestDistance)
+            //    // --- 门窗分支：提取最靠近轴线且与轴线平行的几何面 ---
+            //    Options opt = new Options
             //    {
-            //        nearestDistance = distance;
-            //        nearestWallFaceRef = faceRef;
+            //        ComputeReferences = true,
+            //        View = activeView,
+            //        IncludeNonVisibleObjects = false
+            //    };
+
+            //    GeometryElement geomElem = fi.get_Geometry(opt);
+            //    double minDist = double.MaxValue;
+
+            //    foreach (GeometryObject geomObj in geomElem)
+            //    {
+            //        IEnumerable<Solid> solids = null;
+            //        if (geomObj is Solid s && s.Volume > 0)
+            //        {
+            //            solids = new[] { s };
+            //        }
+            //        else if (geomObj is GeometryInstance geomInst)
+            //        {
+            //            // 必须使用 GetInstanceGeometry() 以获取项目坐标系下的面及有效 Reference
+            //            solids = geomInst.GetInstanceGeometry().OfType<Solid>().Where(x => x.Volume > 0);
+            //        }
+
+            //        if (solids == null) continue;
+
+            //        foreach (Solid solid in solids)
+            //        {
+            //            foreach (Autodesk.Revit.DB.Face face in solid.Faces)
+            //            {
+            //                if (!(face is PlanarFace planarFace) || planarFace.Reference == null)
+            //                    continue;
+
+            //                // 忽略水平面（顶面/底面）
+            //                XYZ normal2D = new XYZ(planarFace.FaceNormal.X, planarFace.FaceNormal.Y, 0);
+            //                if (normal2D.GetLength() < 0.001) continue;
+            //                normal2D = normal2D.Normalize();
+
+            //                // 面法线必须垂直于轴线方向（即该面与轴线平行）
+            //                if (Math.Abs(normal2D.DotProduct(gridDir)) < 0.001)
+            //                {
+            //                    XYZ faceOrigin2D = new XYZ(planarFace.Origin.X, planarFace.Origin.Y, 0);
+            //                    double dist = flatGridLine.Distance(faceOrigin2D);
+
+            //                    if (dist < minDist)
+            //                    {
+            //                        minDist = dist;
+            //                        fiRef = planarFace.Reference;
+            //                        selPoint = faceOrigin2D;
+            //                    }
+            //                }
+            //            }
+            //        }
+            //    }
+
+            //    if (fiRef == null || selPoint == null)
+            //    {
+            //        TaskDialog.Show("提示", "未在门窗上找到与所选轴网平行的洞口侧边面。");
+            //        return Result.Cancelled;
             //    }
             //}
-            //if (nearestWallFaceRef == null)
+            //else
             //{
-            //    TaskDialog.Show("错误", "无法取得墙侧面的有效标注引用。");
-            //    return Result.Failed;
-            //}
-            //// 5. 计算垂直于墙/轴网的尺寸线方向
-            //XYZ dimDir = viewWallDir.CrossProduct(viewNormal);
-            //if (dimDir.IsZeroLength())
-            //{
-            //    TaskDialog.Show("错误", "当前视图方向无法创建该标注。");
-            //    return Result.Failed;
-            //}
-            //dimDir = dimDir.Normalize();
-            //// 6. 将点选墙的位置投影到当前视图平面，使标注直接生成在点选位置附近
-            //XYZ pickedPoint = ref2.GlobalPoint;
-            //XYZ clickOnView = pickedPoint - viewNormal * (pickedPoint - viewOrigin).DotProduct(viewNormal);
-            //Line newLine = Line.CreateUnbound(clickOnView, dimDir);
-            //// 7. 创建标注
-            //ReferenceArray arrRefs = new ReferenceArray();
-            //arrRefs.Append(ref1);                 // 轴网引用
-            //arrRefs.Append(nearestWallFaceRef);   // 最近侧墙面引用
-            //using (Transaction tx = new Transaction(doc, "轴网与墙侧面距离标注"))
-            //{
-            //    tx.Start();
-            //    ElementId defaultDimTypeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
-            //    DimensionType dimType = doc.GetElement(defaultDimTypeId) as DimensionType;
-            //    if (dimType != null)
-            //        doc.Create.NewDimension(activeView, newLine, arrRefs, dimType);
-            //    else
-            //        doc.Create.NewDimension(activeView, newLine, arrRefs);
-            //    tx.Commit();
-            //}
-            //////例程结束
+            //    // --- 普通基于点的族实例分支：使用 LocationPoint 和内置中心参照平面 ---
+            //    LocationPoint locPoint = fi.Location as LocationPoint;
+            //    if (locPoint == null)
+            //    {
+            //        TaskDialog.Show("错误", "所选族实例不是基于点的族。");
+            //        return Result.Failed;
+            //    }
+            //    selPoint = new XYZ(locPoint.Point.X, locPoint.Point.Y, 0);
 
-            //1222 管道中心标注 与 墙完全相同
-            ////////1220 线性平行标注（墙中线标注）.OK
-            /////// 1. 选择轴网与墙
-            //Reference ref1 = uiDoc.Selection.PickObject(ObjectType.Element, new GridFilter(), "请选择轴网");
-            //Reference ref2 = uiDoc.Selection.PickObject(ObjectType.Element, new filterWallClass(), "请选择墙实例");
-            //Element wallElem = doc.GetElement(ref2);
-            //LocationCurve locCurve = wallElem?.Location as LocationCurve;
-            //Line rawWallLine = locCurve?.Curve as Line;
-            //if (rawWallLine == null)
-            //{
-            //    TaskDialog.Show("错误", "所选墙体不是直线墙，无法标注。");
-            //    return Result.Failed;
+            //    XYZ handDir = new XYZ(fi.HandOrientation.X, fi.HandOrientation.Y, 0).Normalize();
+            //    XYZ facingDir = new XYZ(fi.FacingOrientation.X, fi.FacingOrientation.Y, 0).Normalize();
+
+            //    if (Math.Abs(handDir.DotProduct(gridDir)) > 0.9999)
+            //    {
+            //        fiRef = fi.GetReferences(FamilyInstanceReferenceType.CenterFrontBack).FirstOrDefault();
+            //    }
+            //    else if (Math.Abs(facingDir.DotProduct(gridDir)) > 0.9999)
+            //    {
+            //        fiRef = fi.GetReferences(FamilyInstanceReferenceType.CenterLeftRight).FirstOrDefault();
+            //    }
+
+            //    if (fiRef == null)
+            //    {
+            //        TaskDialog.Show("提示", "该族实例没有与所选轴网平行的内置中心参照平面。");
+            //        return Result.Cancelled;
+            //    }
             //}
-            //// 2. 将墙线投影到当前视图平面（兼容平面、立面、剖面）
-            //Line viewWallLine = ProjectLineToView(rawWallLine, activeView);
-            //if (viewWallLine == null)
+
+            //// 3. 计算 selPoint 在轴线上的投影点 targetPoint（Z = 0）
+            //IntersectionResult projResult = flatGridLine.Project(selPoint);
+            //XYZ targetPoint = new XYZ(projResult.XYZPoint.X, projResult.XYZPoint.Y, 0);
+
+            //// 4. 距离校验
+            //if (selPoint.DistanceTo(targetPoint) < UnitUtils.ConvertToInternalUnits(1.0, UnitTypeId.Millimeters))
             //{
-            //    TaskDialog.Show("错误", "当前视图方向无法投影该墙体。");
-            //    return Result.Failed;
+            //    TaskDialog.Show("提示", "参照面位于轴线上，距离为 0，无需标注。");
+            //    return Result.Cancelled;
             //}
-            //ReferenceArray arrRefs = new ReferenceArray();
-            //arrRefs.Append(ref1);
-            //arrRefs.Append(ref2);
-            //// 3. 基于投影后的墙线构造标注线
-            //XYZ wallDir = viewWallLine.Direction.Normalize();
-            //XYZ dimDir = wallDir.CrossProduct(activeView.ViewDirection.Normalize());
-            //if (dimDir.IsZeroLength())
+
+            //// 5. 构建尺寸线并创建标注
+            //XYZ dimDir = targetPoint.Subtract(selPoint).Normalize();
+            //XYZ midPoint = selPoint.Add(targetPoint).Multiply(0.5);
+            //Line dimLine = Line.CreateUnbound(midPoint, dimDir);
+
+            //ElementId defaultDimTypeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
+            //DimensionType dimType = doc.GetElement(defaultDimTypeId) as DimensionType;
+
+            //using (Transaction t2 = new Transaction(doc, "族实例到轴线标注"))
             //{
-            //    TaskDialog.Show("错误", "当前视图方向无法创建该标注。");
-            //    return Result.Failed;
+            //    t2.Start();
+
+            //    ReferenceArray ra = new ReferenceArray();
+            //    ra.Append(fiRef);
+            //    ra.Append(new Reference(tmpGrid));
+
+            //    Dimension dim = doc.Create.NewDimension(activeView, dimLine, ra, dimType);
+            //    if (dim == null)
+            //    {
+            //        t2.RollBack();
+            //        TaskDialog.Show("错误", "尺寸标注创建失败。");
+            //        return Result.Failed;
+            //    }
+
+            //    t2.Commit();
             //}
-            //dimDir = dimDir.Normalize();
-            //// 获取点击墙体时的三维点，并投影到当前视图平面
-            //XYZ clickPoint = ref2.GlobalPoint;
-            //XYZ viewNormal = activeView.ViewDirection.Normalize();
-            //XYZ viewOrigin = activeView.Origin;
-            //XYZ clickOnView = clickPoint - viewNormal * (clickPoint - viewOrigin).DotProduct(viewNormal);
-            //// 直接以投影后的点击位置作为尺寸线基点（无需再计算 mid）
-            //Line newLine = Line.CreateUnbound(clickOnView, dimDir);
-            //// 4. 创建标注
-            //using (Transaction tx = new Transaction(doc, "轴网与墙平行标注"))
-            //{
-            //    tx.Start();
-            //    ElementId defaultDimTypeId = doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType);
-            //    DimensionType defaultDimType = doc.GetElement(defaultDimTypeId) as DimensionType;
-            //    if (defaultDimType != null)
-            //        doc.Create.NewDimension(activeView, newLine, arrRefs, defaultDimType);
-            //    else
-            //        doc.Create.NewDimension(activeView, newLine, arrRefs);
-            //    tx.Commit();
-            //}  
-            ////例程结束
 
 
             return Result.Succeeded;
         }
+        //1226 立面标记测试
+        /// <summary>
+        /// 检查立面与重复标记，无立面时生成默认四向立面，有重复时删除重复项
+        /// </summary>
+        private string CheckAndFixElevations(Document doc)
+        {
+            // 1. 获取用于定位的楼层平面视图（优先取最低标高的楼层平面）
+            ViewPlan basePlan = new FilteredElementCollector(doc)
+                .OfClass(typeof(ViewPlan))
+                .Cast<ViewPlan>()
+                .Where(v => !v.IsTemplate && v.ViewType == ViewType.FloorPlan)
+                .OrderBy(v => v.GenLevel?.Elevation ?? 0)
+                .FirstOrDefault();
+
+            if (basePlan == null)
+            {
+                throw new Exception("项目中未找到有效的楼层平面视图，无法定位或创建立面。");
+            }
+
+            // 2. 收集所有立面标记（ElevationMarker）
+            List<ElevationMarker> allMarkers = new FilteredElementCollector(doc)
+                .OfClass(typeof(ElevationMarker))
+                .Cast<ElevationMarker>()
+                .ToList();
+
+            List<ElementId> idsToDelete = new List<ElementId>();
+            List<(ElevationMarker Marker, XYZ Position)> validMarkers = new List<(ElevationMarker, XYZ)>();
+
+            // 容差设为 150mm：同一位置 150mm 范围内的多个标记视为重复
+            double tolerance = UnitUtils.ConvertToInternalUnits(150.0, UnitTypeId.Millimeters);
+
+            foreach (ElevationMarker marker in allMarkers)
+            {
+                // 空标记（未关联任何立面视图）直接列入删除列表
+                if (marker.CurrentViewCount == 0)
+                {
+                    idsToDelete.Add(marker.Id);
+                    continue;
+                }
+
+                XYZ pos = GetMarkerPosition(doc, marker, basePlan);
+                if (pos == null) continue;
+
+                // 检查是否与已保留的标记位置重叠
+                var duplicate = validMarkers.FirstOrDefault(m =>
+                    new XYZ(m.Position.X, m.Position.Y, 0).DistanceTo(new XYZ(pos.X, pos.Y, 0)) < tolerance);
+
+                if (duplicate.Marker != null)
+                {
+                    // 如果当前待删除的标记包含当前激活视图，则保留当前标记，转而删除之前的重复标记
+                    if (IsActiveViewInMarker(doc, marker))
+                    {
+                        if (!IsActiveViewInMarker(doc, duplicate.Marker))
+                        {
+                            idsToDelete.Add(duplicate.Marker.Id);
+                            validMarkers.Remove(duplicate);
+                            validMarkers.Add((marker, pos));
+                        }
+                    }
+                    else
+                    {
+                        idsToDelete.Add(marker.Id);
+                    }
+                }
+                else
+                {
+                    validMarkers.Add((marker, pos));
+                }
+            }
+
+            // 执行删除重复标记（删除 ElevationMarker 会自动删除其下挂载的立面视图）
+            int deletedCount = 0;
+            if (idsToDelete.Count > 0)
+            {
+                doc.Delete(idsToDelete);
+                deletedCount = idsToDelete.Count;
+            }
+
+            // 3. 检查清理后是否还有立面视图
+            bool hasAnyElevation = new FilteredElementCollector(doc)
+                .OfClass(typeof(ViewSection))
+                .Cast<ViewSection>()
+                .Any(v => !v.IsTemplate && v.ViewType == ViewType.Elevation);
+
+            if (!hasAnyElevation)
+            {
+                CreateFourWayElevations(doc, basePlan, XYZ.Zero, 100);
+                return $"清理重复/空标记 {deletedCount} 个；模型中无立面，已在默认原点生成四向立面。";
+            }
+
+            return deletedCount > 0
+                ? $"已检测并删除 {deletedCount} 个重复或空立面标记。"
+                : "模型中已存在立面，未发现重复标记。";
+        }
+        /// <summary>
+        /// 在指定位置生成四向立面并按方向命名
+        /// </summary>
+        private void CreateFourWayElevations(Document doc, ViewPlan planView, XYZ origin, int initialScale)
+        {
+            // 优先查找“建筑立面”类型，找不到则取第一个 Elevation 类型
+            List<ViewFamilyType> elevTypes = new FilteredElementCollector(doc)
+                .OfClass(typeof(ViewFamilyType))
+                .Cast<ViewFamilyType>()
+                .Where(t => t.ViewFamily == ViewFamily.Elevation)
+                .ToList();
+
+            ViewFamilyType elevType = elevTypes.FirstOrDefault(t => t.Name.Contains("建筑") || t.Name.Contains("Building"))
+                                      ?? elevTypes.FirstOrDefault();
+
+            if (elevType == null)
+            {
+                throw new Exception("项目中未找到立面视图族类型（ViewFamily.Elevation）。");
+            }
+
+            ElevationMarker marker = ElevationMarker.CreateElevationMarker(doc, elevType.Id, origin, initialScale);
+
+            // 收集已有视图名称，避免重名报错
+            HashSet<string> existingViewNames = new FilteredElementCollector(doc)
+                .OfClass(typeof(View))
+                .Cast<View>()
+                .Select(v => v.Name)
+                .ToHashSet();
+
+            // 依次创建 0, 1, 2, 3 四个方向的立面
+            for (int i = 0; i < 4; i++)
+            {
+                ViewSection elevView = marker.CreateElevation(doc, planView.Id, i);
+                string targetName = GetElevationDirectionName(elevView.ViewDirection);
+
+                if (!string.IsNullOrEmpty(targetName) && !existingViewNames.Contains(targetName))
+                {
+                    elevView.Name = targetName;
+                    existingViewNames.Add(targetName);
+                }
+            }
+        }
+        /// <summary>
+        /// 获取立面标记的坐标位置
+        /// </summary>
+        private XYZ GetMarkerPosition(Document doc, ElevationMarker marker, ViewPlan planView)
+        {
+            if (marker.Location is LocationPoint lp)
+            {
+                return lp.Point;
+            }
+
+            BoundingBoxXYZ bbox = marker.get_BoundingBox(planView);
+            if (bbox != null)
+            {
+                return (bbox.Min + bbox.Max) / 2.0;
+            }
+
+            // 兜底：通过标记下挂载的第一个立面视图获取 Origin
+            for (int i = 0; i < 4; i++)
+            {
+                ElementId viewId = marker.GetViewId(i);
+                if (viewId != ElementId.InvalidElementId)
+                {
+                    if (doc.GetElement(viewId) is ViewSection view)
+                    {
+                        return view.Origin;
+                    }
+                }
+            }
+
+            return null;
+        }
+        /// <summary>
+        /// 判断当前激活视图是否属于该立面标记（防止误删激活视图报错）
+        /// </summary>
+        private bool IsActiveViewInMarker(Document doc, ElevationMarker marker)
+        {
+            ElementId activeId = doc.ActiveView?.Id;
+            if (activeId == null) return false;
+
+            for (int i = 0; i < 4; i++)
+            {
+                if (marker.GetViewId(i) == activeId) return true;
+            }
+            return false;
+        }
+        /// <summary>
+        /// 根据视图方向返回中文立面名称（Revit中 ViewDirection 指向观察者）
+        /// </summary>
+        private string GetElevationDirectionName(XYZ viewDir)
+        {
+            if (viewDir.IsAlmostEqualTo(XYZ.BasisX)) return "东立面";
+            if (viewDir.IsAlmostEqualTo(-XYZ.BasisY)) return "南立面";
+            if (viewDir.IsAlmostEqualTo(-XYZ.BasisX)) return "西立面";
+            if (viewDir.IsAlmostEqualTo(XYZ.BasisY)) return "北立面";
+            return null;
+        }
+
+
+        //1225 claude出的测试代码
+        private void DumpDimensionState(Document doc, View view, ElementId dimId)
+        {
+            Dimension dim = doc.GetElement(dimId) as Dimension;
+            if (dim == null) { TaskDialog.Show("诊断", "标注元素已不存在（被回滚/删除）"); return; }
+
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"OwnerViewId = {dim.OwnerViewId}  (当前视图 {view.Id})");
+            sb.AppendLine($"IsHidden(view) = {dim.IsHidden(view)}");
+            sb.AppendLine($"Value = {dim.Value}");
+
+            BoundingBoxXYZ bb = dim.get_BoundingBox(view);
+            sb.AppendLine($"BBox = {(bb == null ? "null → 该视图里根本没绘制" : $"{bb.Min} ~ {bb.Max}")}");
+
+            // 打印它参照的元素在该视图里是否可见
+            if (dim.References != null)
+            {
+                foreach (Reference r in dim.References)
+                {
+                    Element e = doc.GetElement(r.ElementId);
+                    sb.AppendLine($"ref → {e?.GetType().Name} {r.ElementId}  IsHidden={e?.IsHidden(view)}");
+                }
+            }
+            TaskDialog.Show("诊断", sb.ToString());
+        }
+
         /// <summary>
         /// 将三维直线投影到指定视图平面；若直线垂直于视线（如立剖面中的竖向投影），则使用视图 Up 方向。
         /// </summary>
